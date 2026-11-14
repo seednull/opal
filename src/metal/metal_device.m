@@ -515,10 +515,23 @@ static void metal_destroySwapchain(Metal_Device *device_ptr, Metal_Swapchain *sw
 	assert(device_ptr);
 	assert(swapchain_ptr);
 
-	OPAL_UNUSED(device_ptr);
+	if (swapchain_ptr->current_texture != OPAL_NULL_HANDLE)
+	{
+		opal_poolRemoveElement(&device_ptr->textures, (Opal_PoolHandle)swapchain_ptr->current_texture);
+		opal_poolRemoveElement(&device_ptr->texture_views, (Opal_PoolHandle)swapchain_ptr->current_texture_view);
+
+		swapchain_ptr->current_texture = OPAL_NULL_HANDLE;
+		swapchain_ptr->current_texture_view = OPAL_NULL_HANDLE;
+	}
 
 	@autoreleasepool
 	{
+		if (swapchain_ptr->current_drawable)
+		{
+			[swapchain_ptr->current_drawable release];
+			swapchain_ptr->current_drawable = nil;
+		}
+
 		CGColorSpaceRelease(swapchain_ptr->colorspace);
 	}
 }
@@ -550,6 +563,32 @@ static Opal_Result metal_deviceGetQueue(Opal_Device this, Opal_DeviceEngineType 
 	assert(queue_handles);
 
 	*queue = queue_handles[index];
+	return OPAL_SUCCESS;
+}
+
+static Opal_Result metal_deviceGetBufferTextureLayout(Opal_Device this, Opal_TextureFormat format, uint32_t plane, Opal_Extent3D size, uint32_t layer_count, Opal_BufferTextureLayout *layout)
+{
+	OPAL_UNUSED(this);
+	assert(layout);
+	assert(size.width > 0);
+	assert(size.height > 0);
+	assert(size.depth > 0);
+	assert(layer_count > 0);
+	assert(size.depth == 1 || layer_count == 1);
+
+	Opal_FormatBlock block = opal_formatGetBlock(opal_formatToPlaneCopyFormat(format, plane));
+	if (block.size == 0)
+		return OPAL_TEXTURE_FORMAT_NOT_SUPPORTED;
+
+	uint32_t num_columns = (size.width + block.width - 1) / block.width;
+	uint32_t num_rows = (size.height + block.height - 1) / block.height;
+
+	layout->offset_alignment = (block.size < 4) ? 4 : block.size;
+	layout->row_size = num_columns * block.size;
+	layout->num_rows = num_rows;
+	layout->slice_size = (uint64_t)layout->row_size * num_rows;
+	layout->size = layout->slice_size * size.depth * layer_count;
+
 	return OPAL_SUCCESS;
 }
 
@@ -902,6 +941,7 @@ static Opal_Result metal_deviceCreateTexture(Opal_Device this, const Opal_Textur
 	assert(this);
 	assert(desc);
 	assert(texture);
+	assert(desc->type != OPAL_TEXTURE_TYPE_3D || desc->layer_count == 1);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
 	id<MTLDevice> metal_device = device_ptr->device;
@@ -924,7 +964,7 @@ static Opal_Result metal_deviceCreateTexture(Opal_Device this, const Opal_Textur
 		info.sampleCount = metal_helperToSampleCount(desc->samples);
 		info.arrayLength = desc->layer_count;
 		info.resourceOptions = MTLResourceStorageModePrivate | MTLResourceCPUCacheModeDefaultCache;
-		info.usage = metal_helperToTextureUsage(desc->usage);
+		info.usage = metal_helperToTextureUsage(desc->format, desc->usage);
 
 		MTLSizeAndAlign allocation_info = [metal_device heapTextureSizeAndAlignWithDescriptor: info];
 
@@ -956,8 +996,11 @@ static Opal_Result metal_deviceCreateTexture(Opal_Device this, const Opal_Textur
 	Metal_Texture result = {0};
 	result.texture = metal_texture;
 	result.format = metal_format;
+	result.opal_format = desc->format;
 	result.samples = desc->samples;
+	result.layer_count = desc->layer_count;
 	result.allocation = allocation;
+	result.swapchain_texture = 0;
 
 	*texture = (Opal_Texture)opal_poolAddElement(&device_ptr->textures, &result);
 	return OPAL_SUCCESS;
@@ -974,13 +1017,15 @@ static Opal_Result metal_deviceCreateTextureView(Opal_Device this, const Opal_Te
 
 	Metal_Texture *texture_ptr = (Metal_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)desc->texture);
 	assert(texture_ptr);
+	assert(texture_ptr->swapchain_texture == 0);
 
+	MTLPixelFormat view_format = metal_helperToPlanePixelFormat(texture_ptr->opal_format, desc->base_plane, desc->plane_count);
 	id<MTLTexture> metal_texture_view = nil;
 	
 	@autoreleasepool
 	{
 		metal_texture_view = [texture_ptr->texture
-			newTextureViewWithPixelFormat: texture_ptr->format
+			newTextureViewWithPixelFormat: view_format
 			textureType: metal_helperToTextureViewType(desc->type, texture_ptr->samples)
 			levels: NSMakeRange(desc->base_mip, desc->mip_count)
 			slices: NSMakeRange(desc->base_layer, desc->layer_count)
@@ -994,9 +1039,10 @@ static Opal_Result metal_deviceCreateTextureView(Opal_Device this, const Opal_Te
 
 	Metal_TextureView result = {0};
 	result.texture_view = metal_texture_view;
-	result.texture = desc->texture;
-	result.base_mip = desc->base_mip;
-	result.base_layer = desc->base_layer;
+	result.layer_count = desc->layer_count;
+	result.plane_count = desc->plane_count;
+	result.opal_format = texture_ptr->opal_format;
+	result.swapchain_texture = 0;
 
 	*texture_view = (Opal_TextureView)opal_poolAddElement(&device_ptr->texture_views, &result);
 	return OPAL_SUCCESS;
@@ -1672,6 +1718,7 @@ static Opal_Result metal_deviceCreateSwapchain(Opal_Device this, const Opal_Swap
 	result.surface = desc->surface;
 	result.queue = desc->queue;
 	result.colorspace = metal_colorspace;
+	result.format = desc->format.texture_format;
 
 	*swapchain = (Opal_Swapchain)opal_poolAddElement(&device_ptr->swapchains, &result);
 	return OPAL_SUCCESS;
@@ -1742,6 +1789,7 @@ static Opal_Result metal_deviceDestroyTexture(Opal_Device this, Opal_Texture tex
 	Metal_Device *device_ptr = (Metal_Device *)this;
 	Metal_Texture *texture_ptr = (Metal_Texture *)opal_poolGetElement(&device_ptr->textures, handle);
 	assert(texture_ptr);
+	assert(texture_ptr->swapchain_texture == 0);
 
 	opal_poolRemoveElement(&device_ptr->textures, handle);
 
@@ -1760,6 +1808,7 @@ static Opal_Result metal_deviceDestroyTextureView(Opal_Device this, Opal_Texture
 	Metal_Device *device_ptr = (Metal_Device *)this;
 	Metal_TextureView *texture_view_ptr = (Metal_TextureView *)opal_poolGetElement(&device_ptr->texture_views, handle);
 	assert(texture_view_ptr);
+	assert(texture_view_ptr->swapchain_texture == 0);
 
 	opal_poolRemoveElement(&device_ptr->texture_views, handle);
 
@@ -2565,6 +2614,7 @@ static Opal_Result metal_deviceUpdateDescriptorSet(Opal_Device this, Opal_Descri
 
 					Metal_TextureView *texture_view_ptr = (Metal_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)data);
 					assert(texture_view_ptr);
+					assert(texture_view_ptr->plane_count == 1);
 
 					[metal_encoder setTexture: texture_view_ptr->texture_view atIndex: binding];
 				}
@@ -2831,10 +2881,11 @@ static Opal_Result metal_deviceSubmit(Opal_Device this, Opal_Queue queue, const 
 	return OPAL_SUCCESS;
 }
 
-static Opal_Result metal_deviceAcquire(Opal_Device this, Opal_Swapchain swapchain, Opal_TextureView *texture_view)
+static Opal_Result metal_deviceAcquire(Opal_Device this, Opal_Swapchain swapchain, Opal_Texture *texture, Opal_TextureView *texture_view)
 {
 	assert(this);
 	assert(swapchain);
+	assert(texture);
 	assert(texture_view);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
@@ -2849,6 +2900,7 @@ static Opal_Result metal_deviceAcquire(Opal_Device this, Opal_Swapchain swapchai
 	// TODO: sync?
 	// TODO: multiple acquires?
 
+	assert(swapchain_ptr->current_texture == OPAL_NULL_HANDLE);
 	assert(swapchain_ptr->current_texture_view == OPAL_NULL_HANDLE);
 	assert(swapchain_ptr->current_drawable == nil);
 
@@ -2858,16 +2910,33 @@ static Opal_Result metal_deviceAcquire(Opal_Device this, Opal_Swapchain swapchai
 		if (!drawable)
 			return OPAL_WAIT_TIMEOUT;
 
+		Metal_Texture texture_result = {0};
+		texture_result.texture = drawable.texture;
+		texture_result.format = drawable.texture.pixelFormat;
+		texture_result.opal_format = swapchain_ptr->format;
+		texture_result.samples = OPAL_SAMPLES_1;
+		texture_result.layer_count = 1;
+		texture_result.swapchain_texture = 1;
+
 		Metal_TextureView result = {0};
 		result.texture_view = drawable.texture;
+		result.layer_count = 1;
+		result.plane_count = 1;
+		result.opal_format = swapchain_ptr->format;
+		result.swapchain_texture = 1;
+
+		Opal_PoolHandle texture_handle = opal_poolAddElement(&device_ptr->textures, &texture_result);
+		assert(texture_handle != OPAL_POOL_HANDLE_NULL);
 
 		Opal_PoolHandle handle = opal_poolAddElement(&device_ptr->texture_views, &result);
 		assert(handle != OPAL_POOL_HANDLE_NULL);
 
+		swapchain_ptr->current_texture = (Opal_Texture)texture_handle;
 		swapchain_ptr->current_texture_view = (Opal_TextureView)handle;
 		swapchain_ptr->current_drawable = [drawable retain];
 	}
 
+	*texture = swapchain_ptr->current_texture;
 	*texture_view = swapchain_ptr->current_texture_view;
 	return OPAL_SUCCESS;
 }
@@ -2897,9 +2966,13 @@ static Opal_Result metal_devicePresent(Opal_Device this, Opal_Swapchain swapchai
 		[swapchain_ptr->current_drawable release];
 	}
 
-	Opal_Result opal_result = opal_poolRemoveElement(&device_ptr->texture_views, swapchain_ptr->current_texture_view);
+	Opal_Result opal_result = opal_poolRemoveElement(&device_ptr->textures, swapchain_ptr->current_texture);
 	assert(opal_result == OPAL_SUCCESS);
 
+	opal_result = opal_poolRemoveElement(&device_ptr->texture_views, swapchain_ptr->current_texture_view);
+	assert(opal_result == OPAL_SUCCESS);
+
+	swapchain_ptr->current_texture = OPAL_NULL_HANDLE;
 	swapchain_ptr->current_texture_view = OPAL_NULL_HANDLE;
 	swapchain_ptr->current_drawable = nil;
 
@@ -2942,23 +3015,25 @@ static Opal_Result metal_deviceCmdBeginGraphicsPass(Opal_Device this, Opal_Comma
 
 		Metal_TextureView *texture_view_ptr = (Metal_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)opal_attachment->texture_view);
 		assert(texture_view_ptr);
+		assert(texture_view_ptr->layer_count == 1);
 
 		Metal_TextureView *resolve_texture_view_ptr = (Metal_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)opal_attachment->resolve_texture_view);
+		assert(resolve_texture_view_ptr == NULL || resolve_texture_view_ptr->layer_count == 1);
 
 		MTLLoadAction load_action = metal_helperToLoadAction(opal_attachment->load_op);
 		MTLStoreAction store_action = metal_helperToStoreAction(opal_attachment->store_op, resolve_texture_view_ptr != NULL);
 
 		info.colorAttachments[i].texture = texture_view_ptr->texture_view;
-		info.colorAttachments[i].level = texture_view_ptr->base_mip;
-		info.colorAttachments[i].slice = texture_view_ptr->base_layer;
+		info.colorAttachments[i].level = 0;
+		info.colorAttachments[i].slice = 0;
 		info.colorAttachments[i].loadAction = load_action;
 		info.colorAttachments[i].storeAction = store_action;
 
 		if (resolve_texture_view_ptr)
 		{
 			info.colorAttachments[i].resolveTexture = resolve_texture_view_ptr->texture_view;
-			info.colorAttachments[i].resolveLevel = resolve_texture_view_ptr->base_mip;
-			info.colorAttachments[i].resolveSlice = resolve_texture_view_ptr->base_layer;
+			info.colorAttachments[i].resolveLevel = 0;
+			info.colorAttachments[i].resolveSlice = 0;
 		}
 
 		Opal_ClearColor clear_color = opal_attachment->clear_value.color;
@@ -2972,23 +3047,28 @@ static Opal_Result metal_deviceCmdBeginGraphicsPass(Opal_Device this, Opal_Comma
 
 		Metal_TextureView *texture_view_ptr = (Metal_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)opal_attachment->texture_view);
 		assert(texture_view_ptr);
+		assert(texture_view_ptr->plane_count == opal_formatGetPlaneCount(texture_view_ptr->opal_format));
+		assert(texture_view_ptr->layer_count == 1);
 
 		MTLLoadAction load_action = metal_helperToLoadAction(opal_attachment->load_op);
 		MTLStoreAction store_action = metal_helperToStoreAction(opal_attachment->store_op, 0);
 
 		info.depthAttachment.texture = texture_view_ptr->texture_view;
-		info.depthAttachment.level = texture_view_ptr->base_mip;
-		info.depthAttachment.slice = texture_view_ptr->base_layer;
+		info.depthAttachment.level = 0;
+		info.depthAttachment.slice = 0;
 		info.depthAttachment.clearDepth = opal_attachment->clear_value.depth_stencil.depth;
 		info.depthAttachment.loadAction = load_action;
 		info.depthAttachment.storeAction = store_action;
 
-		info.stencilAttachment.texture = texture_view_ptr->texture_view;
-		info.stencilAttachment.level = texture_view_ptr->base_mip;
-		info.stencilAttachment.slice = texture_view_ptr->base_layer;
-		info.stencilAttachment.clearStencil = opal_attachment->clear_value.depth_stencil.stencil;
-		info.stencilAttachment.loadAction = load_action;
-		info.stencilAttachment.storeAction = store_action;
+		if (opal_formatGetPlaneCount(texture_view_ptr->opal_format) == 2)
+		{
+			info.stencilAttachment.texture = texture_view_ptr->texture_view;
+			info.stencilAttachment.level = 0;
+			info.stencilAttachment.slice = 0;
+			info.stencilAttachment.clearStencil = opal_attachment->clear_value.depth_stencil.stencil;
+			info.stencilAttachment.loadAction = load_action;
+			info.stencilAttachment.storeAction = store_action;
+		}
 	}
 
 	id<MTLRenderCommandEncoder> metal_pass_encoder = [command_buffer_ptr->command_buffer renderCommandEncoderWithDescriptor: info];
@@ -3476,11 +3556,11 @@ static Opal_Result metal_deviceCmdComputeMemoryBarrier(Opal_Device this, Opal_Co
 
 	for (uint32_t i = 0; i < barriers->num_textures; ++i)
 	{
-		Metal_TextureView *texture_view_ptr = (Metal_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)barriers->textures[i]);
-		assert(texture_view_ptr);
-		assert(texture_view_ptr->texture_view);
+		Metal_Texture *texture_ptr = (Metal_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)barriers->textures[i]);
+		assert(texture_ptr);
+		assert(texture_ptr->texture);
 
-		resources[num_resources++] = texture_view_ptr->texture_view;
+		resources[num_resources++] = texture_ptr->texture;
 	}
 
 	[command_buffer_ptr->compute_pass_encoder memoryBarrierWithResources: resources count: num_resources];
@@ -3692,6 +3772,8 @@ static Opal_Result metal_deviceCmdCopyBufferToTexture(Opal_Device this, Opal_Com
 {
 	assert(this);
 	assert(command_buffer);
+	assert(src.slice_size >= (uint64_t)src.row_size * src.num_rows);
+	assert(dst.layer_count > 0);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
 
@@ -3707,9 +3789,17 @@ static Opal_Result metal_deviceCmdCopyBufferToTexture(Opal_Device this, Opal_Com
 	assert(src_buffer_ptr);
 	assert(src_buffer_ptr->buffer);
 
-	Metal_TextureView *dst_texture_view_ptr = (Metal_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)dst.texture_view);
-	assert(dst_texture_view_ptr);
-	assert(dst_texture_view_ptr->texture_view);
+	Metal_Texture *dst_texture_ptr = (Metal_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)dst.texture);
+	assert(dst_texture_ptr);
+	assert(dst_texture_ptr->texture);
+
+	BOOL dst_volume = (dst_texture_ptr->texture.textureType == MTLTextureType3D);
+
+	assert(dst.base_layer + dst.layer_count <= dst_texture_ptr->layer_count);
+	assert(dst_volume || (dst.offset.z == 0 && size.depth == 1));
+
+	NSUInteger slice_size = (NSUInteger)src.slice_size;
+	MTLBlitOption options = metal_helperToBlitOption(dst_texture_ptr->opal_format, dst.plane);
 
 	MTLSize src_size = {0};
 	src_size.width = size.width;
@@ -3721,16 +3811,20 @@ static Opal_Result metal_deviceCmdCopyBufferToTexture(Opal_Device this, Opal_Com
 	dst_origin.y = dst.offset.y;
 	dst_origin.z = dst.offset.z;
 
-	[command_buffer_ptr->copy_pass_encoder
-		copyFromBuffer: src_buffer_ptr->buffer
-		sourceOffset: (NSUInteger)src.offset
-		sourceBytesPerRow: (NSUInteger)src.row_size
-		sourceBytesPerImage: (NSUInteger)0
-		sourceSize: src_size
-		toTexture: dst_texture_view_ptr->texture_view
-		destinationSlice: dst_texture_view_ptr->base_layer
-		destinationLevel: dst_texture_view_ptr->base_mip
-		destinationOrigin: dst_origin];
+	for (NSUInteger i = 0; i < dst.layer_count; ++i)
+	{
+		[command_buffer_ptr->copy_pass_encoder
+			copyFromBuffer: src_buffer_ptr->buffer
+			sourceOffset: (NSUInteger)src.offset + i * slice_size
+			sourceBytesPerRow: (NSUInteger)src.row_size
+			sourceBytesPerImage: dst_volume ? slice_size : 0
+			sourceSize: src_size
+			toTexture: dst_texture_ptr->texture
+			destinationSlice: (NSUInteger)dst.base_layer + i
+			destinationLevel: dst.mip
+			destinationOrigin: dst_origin
+			options: options];
+	}
 
 	return OPAL_SUCCESS;
 }
@@ -3739,6 +3833,8 @@ static Opal_Result metal_deviceCmdCopyTextureToBuffer(Opal_Device this, Opal_Com
 {
 	assert(this);
 	assert(command_buffer);
+	assert(src.layer_count > 0);
+	assert(dst.slice_size >= (uint64_t)dst.row_size * dst.num_rows);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
 
@@ -3750,13 +3846,21 @@ static Opal_Result metal_deviceCmdCopyTextureToBuffer(Opal_Device this, Opal_Com
 	assert(command_buffer_ptr->copy_pass_encoder != nil);
 	assert(command_buffer_ptr->acceleration_structure_pass_encoder == nil);
 
-	Metal_TextureView *src_texture_view_ptr = (Metal_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)src.texture_view);
-	assert(src_texture_view_ptr);
-	assert(src_texture_view_ptr->texture_view);
+	Metal_Texture *src_texture_ptr = (Metal_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)src.texture);
+	assert(src_texture_ptr);
+	assert(src_texture_ptr->texture);
 
 	Metal_Buffer *dst_buffer_ptr = (Metal_Buffer *)opal_poolGetElement(&device_ptr->buffers, (Opal_PoolHandle)dst.buffer);
 	assert(dst_buffer_ptr);
 	assert(dst_buffer_ptr->buffer);
+
+	BOOL src_volume = (src_texture_ptr->texture.textureType == MTLTextureType3D);
+
+	assert(src.base_layer + src.layer_count <= src_texture_ptr->layer_count);
+	assert(src_volume || (src.offset.z == 0 && size.depth == 1));
+
+	NSUInteger slice_size = (NSUInteger)dst.slice_size;
+	MTLBlitOption options = metal_helperToBlitOption(src_texture_ptr->opal_format, src.plane);
 
 	MTLSize src_size = {0};
 	src_size.width = size.width;
@@ -3768,16 +3872,20 @@ static Opal_Result metal_deviceCmdCopyTextureToBuffer(Opal_Device this, Opal_Com
 	src_origin.y = src.offset.y;
 	src_origin.z = src.offset.z;
 
-	[command_buffer_ptr->copy_pass_encoder
-		copyFromTexture: src_texture_view_ptr->texture_view
-		sourceSlice: src_texture_view_ptr->base_layer
-		sourceLevel: src_texture_view_ptr->base_mip
-		sourceOrigin: src_origin
-		sourceSize: src_size
-		toBuffer: dst_buffer_ptr->buffer
-		destinationOffset: (NSUInteger)dst.offset
-		destinationBytesPerRow: (NSUInteger)dst.row_size
-		destinationBytesPerImage: (NSUInteger)0];
+	for (NSUInteger i = 0; i < src.layer_count; ++i)
+	{
+		[command_buffer_ptr->copy_pass_encoder
+			copyFromTexture: src_texture_ptr->texture
+			sourceSlice: (NSUInteger)src.base_layer + i
+			sourceLevel: src.mip
+			sourceOrigin: src_origin
+			sourceSize: src_size
+			toBuffer: dst_buffer_ptr->buffer
+			destinationOffset: (NSUInteger)dst.offset + i * slice_size
+			destinationBytesPerRow: (NSUInteger)dst.row_size
+			destinationBytesPerImage: src_volume ? slice_size : 0
+			options: options];
+	}
 
 	return OPAL_SUCCESS;
 }
@@ -3786,6 +3894,10 @@ static Opal_Result metal_deviceCmdCopyTextureToTexture(Opal_Device this, Opal_Co
 {
 	assert(this);
 	assert(command_buffer);
+	assert(src.plane == 0);
+	assert(src.layer_count > 0);
+	assert(dst.plane == 0);
+	assert(dst.layer_count > 0);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
 
@@ -3797,18 +3909,27 @@ static Opal_Result metal_deviceCmdCopyTextureToTexture(Opal_Device this, Opal_Co
 	assert(command_buffer_ptr->copy_pass_encoder != nil);
 	assert(command_buffer_ptr->acceleration_structure_pass_encoder == nil);
 
-	Metal_TextureView *src_texture_view_ptr = (Metal_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)src.texture_view);
-	assert(src_texture_view_ptr);
-	assert(src_texture_view_ptr->texture_view);
+	Metal_Texture *src_texture_ptr = (Metal_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)src.texture);
+	assert(src_texture_ptr);
+	assert(src_texture_ptr->texture);
 
-	Metal_TextureView *dst_texture_view_ptr = (Metal_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)dst.texture_view);
-	assert(dst_texture_view_ptr);
-	assert(dst_texture_view_ptr->texture_view);
+	Metal_Texture *dst_texture_ptr = (Metal_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)dst.texture);
+	assert(dst_texture_ptr);
+	assert(dst_texture_ptr->texture);
+	assert(opal_formatGetPlaneCount(src_texture_ptr->opal_format) == opal_formatGetPlaneCount(dst_texture_ptr->opal_format));
 
-	MTLSize src_size = {0};
-	src_size.width = size.width;
-	src_size.height = size.height;
-	src_size.depth = size.depth;
+	BOOL src_volume = (src_texture_ptr->texture.textureType == MTLTextureType3D);
+	BOOL dst_volume = (dst_texture_ptr->texture.textureType == MTLTextureType3D);
+
+	assert(src.base_layer + src.layer_count <= src_texture_ptr->layer_count);
+	assert(src_volume || src.offset.z == 0);
+	assert(dst.base_layer + dst.layer_count <= dst_texture_ptr->layer_count);
+	assert(dst_volume || dst.offset.z == 0);
+	assert(src_volume || dst_volume || size.depth == 1);
+	assert((src_volume ? size.depth : src.layer_count) == (dst_volume ? size.depth : dst.layer_count));
+
+	NSUInteger src_slice = src.base_layer;
+	NSUInteger dst_slice = dst.base_layer;
 
 	MTLOrigin src_origin = {0};
 	src_origin.x = src.offset.x;
@@ -3820,16 +3941,49 @@ static Opal_Result metal_deviceCmdCopyTextureToTexture(Opal_Device this, Opal_Co
 	dst_origin.y = dst.offset.y;
 	dst_origin.z = dst.offset.z;
 
-	[command_buffer_ptr->copy_pass_encoder
-		copyFromTexture: src_texture_view_ptr->texture_view
-		sourceSlice: src_texture_view_ptr->base_layer
-		sourceLevel: src_texture_view_ptr->base_mip
-		sourceOrigin: src_origin
-		sourceSize: src_size
-		toTexture: dst_texture_view_ptr->texture_view
-		destinationSlice: dst_texture_view_ptr->base_layer
-		destinationLevel: dst_texture_view_ptr->base_mip
-		destinationOrigin: dst_origin];
+	MTLSize src_size = {0};
+	src_size.width = size.width;
+	src_size.height = size.height;
+	src_size.depth = size.depth;
+
+	if (src_volume && dst_volume)
+	{
+		[command_buffer_ptr->copy_pass_encoder
+			copyFromTexture: src_texture_ptr->texture
+			sourceSlice: src_slice
+			sourceLevel: src.mip
+			sourceOrigin: src_origin
+			sourceSize: src_size
+			toTexture: dst_texture_ptr->texture
+			destinationSlice: dst_slice
+			destinationLevel: dst.mip
+			destinationOrigin: dst_origin];
+
+		return OPAL_SUCCESS;
+	}
+
+	NSUInteger num_images = src_volume ? dst.layer_count : src.layer_count;
+	src_size.depth = 1;
+
+	for (NSUInteger i = 0; i < num_images; ++i)
+	{
+		[command_buffer_ptr->copy_pass_encoder
+			copyFromTexture: src_texture_ptr->texture
+			sourceSlice: src_slice
+			sourceLevel: src.mip
+			sourceOrigin: src_origin
+			sourceSize: src_size
+			toTexture: dst_texture_ptr->texture
+			destinationSlice: dst_slice
+			destinationLevel: dst.mip
+			destinationOrigin: dst_origin];
+
+		src_slice += !src_volume;
+		src_origin.z += src_volume;
+
+		dst_slice += !dst_volume;
+		dst_origin.z += dst_volume;
+	}
 
 	return OPAL_SUCCESS;
 }
@@ -4077,6 +4231,7 @@ static Opal_DeviceTable device_vtbl =
 	metal_deviceGetInfo,
 	metal_deviceGetQueue,
 	metal_deviceGetAccelerationStructurePrebuildInfo,
+	metal_deviceGetBufferTextureLayout,
 	metal_deviceGetSupportedSurfaceFormats,
 	metal_deviceGetSupportedPresentModes,
 	metal_deviceGetPreferredSurfaceFormat,

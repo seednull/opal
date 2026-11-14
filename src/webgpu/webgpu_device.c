@@ -1,4 +1,5 @@
 #include "webgpu_internal.h"
+#include "common/intrinsics.h"
 
 #include <emscripten.h>
 
@@ -95,10 +96,16 @@ static void webgpu_releaseSwapchainTexture(WebGPU_Device *device_ptr, WebGPU_Swa
 		swapchain_ptr->current_texture_view = OPAL_NULL_HANDLE;
 	}
 
-	if (swapchain_ptr->current_texture != NULL)
+	if (swapchain_ptr->current_texture != OPAL_NULL_HANDLE)
 	{
-		wgpuTextureRelease(swapchain_ptr->current_texture);
-		swapchain_ptr->current_texture = NULL;
+		Opal_PoolHandle handle = (Opal_PoolHandle)swapchain_ptr->current_texture;
+
+		WebGPU_Texture *texture_ptr = (WebGPU_Texture *)opal_poolGetElement(&device_ptr->textures, handle);
+		assert(texture_ptr);
+
+		wgpuTextureRelease(texture_ptr->texture);
+		opal_poolRemoveElement(&device_ptr->textures, handle);
+		swapchain_ptr->current_texture = OPAL_NULL_HANDLE;
 	}
 }
 
@@ -251,6 +258,37 @@ static Opal_Result webgpu_deviceGetAccelerationStructurePrebuildInfo(Opal_Device
 	OPAL_UNUSED(info);
 
 	return OPAL_NOT_SUPPORTED;
+}
+
+static Opal_Result webgpu_deviceGetBufferTextureLayout(Opal_Device this, Opal_TextureFormat format, uint32_t plane, Opal_Extent3D size, uint32_t layer_count, Opal_BufferTextureLayout *layout)
+{
+	OPAL_UNUSED(this);
+	assert(layout);
+	assert(size.width > 0);
+	assert(size.height > 0);
+	assert(size.depth > 0);
+	assert(layer_count > 0);
+	assert(size.depth == 1 || layer_count == 1);
+
+	if (format == OPAL_TEXTURE_FORMAT_D24_UNORM_S8_UINT && plane == OPAL_TEXTURE_PLANE_DEPTH)
+		return OPAL_TEXTURE_FORMAT_NOT_SUPPORTED;
+
+	Opal_FormatBlock block = opal_formatGetBlock(opal_formatToPlaneCopyFormat(format, plane));
+	if (block.size == 0)
+		return OPAL_TEXTURE_FORMAT_NOT_SUPPORTED;
+
+	uint32_t depth_stencil = (format >= OPAL_TEXTURE_FORMAT_DEPTH_STENCIL_BEGIN && format <= OPAL_TEXTURE_FORMAT_DEPTH_STENCIL_END);
+
+	uint32_t num_columns = (size.width + block.width - 1) / block.width;
+	uint32_t num_rows = (size.height + block.height - 1) / block.height;
+
+	layout->offset_alignment = depth_stencil ? WEBGPU_DEPTH_STENCIL_OFFSET_ALIGNMENT : block.size;
+	layout->row_size = alignUp(num_columns * block.size, WEBGPU_BYTES_PER_ROW_ALIGNMENT);
+	layout->num_rows = num_rows;
+	layout->slice_size = (uint64_t)layout->row_size * num_rows;
+	layout->size = layout->slice_size * size.depth * layer_count;
+
+	return OPAL_SUCCESS;
 }
 
 static Opal_Result webgpu_deviceGetSupportedSurfaceFormats(Opal_Device this, Opal_Surface surface, uint32_t *num_formats, Opal_SurfaceFormat *formats)
@@ -473,6 +511,7 @@ static Opal_Result webgpu_deviceCreateTexture(Opal_Device this, const Opal_Textu
 	assert(this);
 	assert(desc);
 	assert(texture);
+	assert(desc->type != OPAL_TEXTURE_TYPE_3D || desc->layer_count == 1);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
 	WGPUDevice webgpu_device = device_ptr->device;
@@ -500,8 +539,9 @@ static Opal_Result webgpu_deviceCreateTexture(Opal_Device this, const Opal_Textu
 	WebGPU_Texture result = {0};
 	result.texture = webgpu_texture;
 	result.format = desc->format;
-	result.aspect = webgpu_helperToTextureAspect(desc->format);
 	result.dimension = texture_info.dimension;
+	result.layer_count = desc->layer_count;
+	result.swapchain_texture = 0;
 
 	*texture = (Opal_Texture)opal_poolAddElement(&device_ptr->textures, &result);
 	return OPAL_SUCCESS;
@@ -518,15 +558,15 @@ static Opal_Result webgpu_deviceCreateTextureView(Opal_Device this, const Opal_T
 
 	WebGPU_Texture *texture_ptr = (WebGPU_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)desc->texture);
 	assert(texture_ptr);
+	assert(texture_ptr->swapchain_texture == 0);
 
 	WGPUTextureViewDescriptor texture_view_info = {0};
-	texture_view_info.format = webgpu_helperToTextureFormat(texture_ptr->format);
 	texture_view_info.dimension = webgpu_helperToTextureViewDimension(desc->type);
 	texture_view_info.baseMipLevel = desc->base_mip;
 	texture_view_info.mipLevelCount = desc->mip_count;
 	texture_view_info.baseArrayLayer = desc->base_layer;
 	texture_view_info.arrayLayerCount = desc->layer_count;
-	texture_view_info.aspect = webgpu_helperToTextureAspect(texture_ptr->format);
+	texture_view_info.aspect = webgpu_helperToTexturePlaneAspect(texture_ptr->format, desc->base_plane, desc->plane_count);
 
 	WGPUTextureView webgpu_texture_view = wgpuTextureCreateView(texture_ptr->texture, &texture_view_info);
 	if (webgpu_texture_view == NULL)
@@ -534,9 +574,11 @@ static Opal_Result webgpu_deviceCreateTextureView(Opal_Device this, const Opal_T
 
 	WebGPU_TextureView result = {0};
 	result.texture_view = webgpu_texture_view;
-	result.texture = texture_ptr->texture;
-	result.aspect = texture_ptr->aspect;
-	result.base_mip = desc->base_mip;
+	result.aspect = texture_view_info.aspect;
+	result.layer_count = desc->layer_count;
+	result.plane_count = desc->plane_count;
+	result.format = texture_ptr->format;
+	result.swapchain_texture = 0;
 
 	*texture_view = (Opal_TextureView)opal_poolAddElement(&device_ptr->texture_views, &result);
 	return OPAL_SUCCESS;
@@ -1183,6 +1225,8 @@ static Opal_Result webgpu_deviceCreateSwapchain(Opal_Device this, const Opal_Swa
 
 	WebGPU_Swapchain result = {0};
 	result.swapchain = webgpu_swapchain;
+	result.format = desc->format.texture_format;
+	result.current_texture = OPAL_NULL_HANDLE;
 	result.current_texture_view = OPAL_NULL_HANDLE;
 
 	*swapchain = (Opal_Swapchain)opal_poolAddElement(&device_ptr->swapchains, &result);
@@ -1246,6 +1290,7 @@ static Opal_Result webgpu_deviceDestroyTexture(Opal_Device this, Opal_Texture te
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
 	WebGPU_Texture *texture_ptr = (WebGPU_Texture *)opal_poolGetElement(&device_ptr->textures, handle);
 	assert(texture_ptr);
+	assert(texture_ptr->swapchain_texture == 0);
 
 	opal_poolRemoveElement(&device_ptr->textures, handle);
 
@@ -1264,6 +1309,7 @@ static Opal_Result webgpu_deviceDestroyTextureView(Opal_Device this, Opal_Textur
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
 	WebGPU_TextureView *texture_view_ptr = (WebGPU_TextureView *)opal_poolGetElement(&device_ptr->texture_views, handle);
 	assert(texture_view_ptr);
+	assert(texture_view_ptr->swapchain_texture == 0);
 
 	opal_poolRemoveElement(&device_ptr->texture_views, handle);
 
@@ -1806,6 +1852,7 @@ static Opal_Result webgpu_deviceAllocateDescriptorSet(Opal_Device this, const Op
 
 				WebGPU_TextureView *texture_view_ptr = (WebGPU_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)data);
 				assert(texture_view_ptr);
+				assert(texture_view_ptr->plane_count == 1);
 
 				webgpu_entries[i].textureView = texture_view_ptr->texture_view;
 			}
@@ -2152,10 +2199,11 @@ static Opal_Result webgpu_deviceSubmit(Opal_Device this, Opal_Queue queue, const
 	return OPAL_SUCCESS;
 }
 
-static Opal_Result webgpu_deviceAcquire(Opal_Device this, Opal_Swapchain swapchain, Opal_TextureView *texture_view)
+static Opal_Result webgpu_deviceAcquire(Opal_Device this, Opal_Swapchain swapchain, Opal_Texture *texture, Opal_TextureView *texture_view)
 {
 	assert(this);
 	assert(swapchain);
+	assert(texture);
 	assert(texture_view);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
@@ -2177,18 +2225,27 @@ static Opal_Result webgpu_deviceAcquire(Opal_Device this, Opal_Swapchain swapcha
 		return OPAL_WEBGPU_ERROR;
 	}
 
+	WebGPU_Texture texture_result = {0};
+	texture_result.texture = webgpu_texture;
+	texture_result.format = swapchain_ptr->format;
+	texture_result.dimension = WGPUTextureDimension_2D;
+	texture_result.layer_count = 1;
+	texture_result.swapchain_texture = 1;
+
 	WebGPU_TextureView result = {0};
 	result.texture_view = webgpu_texture_view;
-	result.texture = webgpu_texture;
 	result.aspect = WGPUTextureAspect_All;
-	result.base_mip = 0;
+	result.layer_count = 1;
+	result.plane_count = 1;
+	result.format = swapchain_ptr->format;
+	result.swapchain_texture = 1;
 
-	Opal_TextureView handle = (Opal_TextureView)opal_poolAddElement(&device_ptr->texture_views, &result);
-	swapchain_ptr->current_texture = webgpu_texture;
-	swapchain_ptr->current_texture_view = handle;
+	swapchain_ptr->current_texture = (Opal_Texture)opal_poolAddElement(&device_ptr->textures, &texture_result);
+	swapchain_ptr->current_texture_view = (Opal_TextureView)opal_poolAddElement(&device_ptr->texture_views, &result);
 	swapchain_ptr->wait_value = swapchain_ptr->semaphore_value + 1;
 
-	*texture_view = handle;
+	*texture = swapchain_ptr->current_texture;
+	*texture_view = swapchain_ptr->current_texture_view;
 	return OPAL_SUCCESS;
 }
 
@@ -2241,10 +2298,12 @@ static Opal_Result webgpu_deviceCmdBeginGraphicsPass(Opal_Device this, Opal_Comm
 
 		WebGPU_TextureView *texture_view_ptr = (WebGPU_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)opal_attachment->texture_view);
 		assert(texture_view_ptr);
+		assert(texture_view_ptr->layer_count == 1);
 
 		WGPURenderPassColorAttachment *webgpu_color = &webgpu_colors[i];
 
 		WebGPU_TextureView *resolve_texture_view_ptr = (WebGPU_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)opal_attachment->resolve_texture_view);
+		assert(resolve_texture_view_ptr == NULL || resolve_texture_view_ptr->layer_count == 1);
 
 		webgpu_color->view = texture_view_ptr->texture_view;
 		webgpu_color->resolveTarget = (resolve_texture_view_ptr) ? resolve_texture_view_ptr->texture_view : NULL;
@@ -2266,6 +2325,8 @@ static Opal_Result webgpu_deviceCmdBeginGraphicsPass(Opal_Device this, Opal_Comm
 
 		WebGPU_TextureView *texture_view_ptr = (WebGPU_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)opal_attachment->texture_view);
 		assert(texture_view_ptr);
+		assert(texture_view_ptr->layer_count == 1);
+		assert(texture_view_ptr->plane_count == opal_formatGetPlaneCount(texture_view_ptr->format));
 
 		webgpu_depthstencil.view = texture_view_ptr->texture_view;
 		webgpu_depthstencil.depthLoadOp = webgpu_helperToLoadOp(opal_attachment->load_op);
@@ -2850,7 +2911,10 @@ static Opal_Result webgpu_deviceCmdCopyBufferToTexture(Opal_Device this, Opal_Co
 	assert(this);
 	assert(command_buffer);
 	assert(src.buffer);
-	assert(dst.texture_view);
+	assert(src.slice_size >= (uint64_t)src.row_size * src.num_rows);
+	assert(src.slice_size % src.row_size == 0);
+	assert(dst.texture);
+	assert(dst.layer_count > 0);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
 	WGPUDevice webgpu_device = device_ptr->device;
@@ -2865,27 +2929,33 @@ static Opal_Result webgpu_deviceCmdCopyBufferToTexture(Opal_Device this, Opal_Co
 	WebGPU_Buffer *src_buffer_ptr = (WebGPU_Buffer *)opal_poolGetElement(&device_ptr->buffers, (Opal_PoolHandle)src.buffer);
 	assert(src_buffer_ptr);
 
-	WebGPU_TextureView *dst_texture_view_ptr = (WebGPU_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)dst.texture_view);
-	assert(dst_texture_view_ptr);
+	WebGPU_Texture *dst_texture_ptr = (WebGPU_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)dst.texture);
+	assert(dst_texture_ptr);
+
+	uint32_t dst_volume = (dst_texture_ptr->dimension == WGPUTextureDimension_3D);
+
+	assert(dst.base_layer + dst.layer_count <= dst_texture_ptr->layer_count);
+	assert(dst_volume || (dst.offset.z == 0 && size.depth == 1));
+	assert(dst_texture_ptr->format != OPAL_TEXTURE_FORMAT_D24_UNORM_S8_UINT || dst.plane != OPAL_TEXTURE_PLANE_DEPTH);
 
 	WGPUImageCopyBuffer src_buffer_info = {0};
 	src_buffer_info.layout.offset = src.offset;
 	src_buffer_info.layout.bytesPerRow = src.row_size;
-	src_buffer_info.layout.rowsPerImage = src.num_rows;
+	src_buffer_info.layout.rowsPerImage = (uint32_t)(src.slice_size / src.row_size);
 	src_buffer_info.buffer = src_buffer_ptr->buffer;
 
 	WGPUImageCopyTexture dst_texture_info = {0};
-	dst_texture_info.texture = dst_texture_view_ptr->texture;
-	dst_texture_info.mipLevel = dst_texture_view_ptr->base_mip;
+	dst_texture_info.texture = dst_texture_ptr->texture;
+	dst_texture_info.mipLevel = dst.mip;
 	dst_texture_info.origin.x = dst.offset.x;
 	dst_texture_info.origin.y = dst.offset.y;
-	dst_texture_info.origin.z = dst.offset.z;
-	dst_texture_info.aspect = dst_texture_view_ptr->aspect;
+	dst_texture_info.origin.z = dst_volume ? dst.offset.z : dst.base_layer;
+	dst_texture_info.aspect = webgpu_helperToTexturePlaneAspect(dst_texture_ptr->format, dst.plane, 1);
 
 	WGPUExtent3D copy_info = {0};
 	copy_info.width = size.width;
 	copy_info.height = size.height;
-	copy_info.depthOrArrayLayers = size.depth;
+	copy_info.depthOrArrayLayers = dst_volume ? size.depth : dst.layer_count;
 
 	wgpuCommandEncoderCopyBufferToTexture(webgpu_encoder, &src_buffer_info, &dst_texture_info, &copy_info);
 	return OPAL_SUCCESS;
@@ -2895,8 +2965,11 @@ static Opal_Result webgpu_deviceCmdCopyTextureToBuffer(Opal_Device this, Opal_Co
 {
 	assert(this);
 	assert(command_buffer);
-	assert(src.texture_view);
+	assert(src.texture);
+	assert(src.layer_count > 0);
 	assert(dst.buffer);
+	assert(dst.slice_size >= (uint64_t)dst.row_size * dst.num_rows);
+	assert(dst.slice_size % dst.row_size == 0);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
 	WGPUDevice webgpu_device = device_ptr->device;
@@ -2908,30 +2981,36 @@ static Opal_Result webgpu_deviceCmdCopyTextureToBuffer(Opal_Device this, Opal_Co
 
 	WGPUCommandEncoder webgpu_encoder = command_buffer_ptr->command_encoder;
 
-	WebGPU_TextureView *src_texture_view_ptr = (WebGPU_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)src.texture_view);
-	assert(src_texture_view_ptr);
+	WebGPU_Texture *src_texture_ptr = (WebGPU_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)src.texture);
+	assert(src_texture_ptr);
+
+	uint32_t src_volume = (src_texture_ptr->dimension == WGPUTextureDimension_3D);
+
+	assert(src.base_layer + src.layer_count <= src_texture_ptr->layer_count);
+	assert(src_volume || (src.offset.z == 0 && size.depth == 1));
+	assert(src_texture_ptr->format != OPAL_TEXTURE_FORMAT_D24_UNORM_S8_UINT || src.plane != OPAL_TEXTURE_PLANE_DEPTH);
 
 	WebGPU_Buffer *dst_buffer_ptr = (WebGPU_Buffer *)opal_poolGetElement(&device_ptr->buffers, (Opal_PoolHandle)dst.buffer);
 	assert(dst_buffer_ptr);
 
 	WGPUImageCopyTexture src_texture_info = {0};
-	src_texture_info.texture = src_texture_view_ptr->texture;
-	src_texture_info.mipLevel = src_texture_view_ptr->base_mip;
+	src_texture_info.texture = src_texture_ptr->texture;
+	src_texture_info.mipLevel = src.mip;
 	src_texture_info.origin.x = src.offset.x;
 	src_texture_info.origin.y = src.offset.y;
-	src_texture_info.origin.z = src.offset.z;
-	src_texture_info.aspect = src_texture_view_ptr->aspect;
+	src_texture_info.origin.z = src_volume ? src.offset.z : src.base_layer;
+	src_texture_info.aspect = webgpu_helperToTexturePlaneAspect(src_texture_ptr->format, src.plane, 1);
 
 	WGPUImageCopyBuffer dst_buffer_info = {0};
 	dst_buffer_info.layout.offset = dst.offset;
 	dst_buffer_info.layout.bytesPerRow = dst.row_size;
-	dst_buffer_info.layout.rowsPerImage = dst.num_rows;
+	dst_buffer_info.layout.rowsPerImage = (uint32_t)(dst.slice_size / dst.row_size);
 	dst_buffer_info.buffer = dst_buffer_ptr->buffer;
 
 	WGPUExtent3D copy_info = {0};
 	copy_info.width = size.width;
 	copy_info.height = size.height;
-	copy_info.depthOrArrayLayers = size.depth;
+	copy_info.depthOrArrayLayers = src_volume ? size.depth : src.layer_count;
 
 	wgpuCommandEncoderCopyTextureToBuffer(webgpu_encoder, &src_texture_info, &dst_buffer_info, &copy_info);
 	return OPAL_SUCCESS;
@@ -2941,8 +3020,12 @@ static Opal_Result webgpu_deviceCmdCopyTextureToTexture(Opal_Device this, Opal_C
 {
 	assert(this);
 	assert(command_buffer);
-	assert(src.texture_view);
-	assert(dst.texture_view);
+	assert(src.texture);
+	assert(src.plane == 0);
+	assert(src.layer_count > 0);
+	assert(dst.texture);
+	assert(dst.plane == 0);
+	assert(dst.layer_count > 0);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
 	WGPUDevice webgpu_device = device_ptr->device;
@@ -2954,32 +3037,46 @@ static Opal_Result webgpu_deviceCmdCopyTextureToTexture(Opal_Device this, Opal_C
 
 	WGPUCommandEncoder webgpu_encoder = command_buffer_ptr->command_encoder;
 
-	WebGPU_TextureView *src_texture_view_ptr = (WebGPU_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)src.texture_view);
-	assert(src_texture_view_ptr);
+	WebGPU_Texture *src_texture_ptr = (WebGPU_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)src.texture);
+	assert(src_texture_ptr);
 
-	WebGPU_TextureView *dst_texture_view_ptr = (WebGPU_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)dst.texture_view);
-	assert(dst_texture_view_ptr);
+	uint32_t src_volume = (src_texture_ptr->dimension == WGPUTextureDimension_3D);
+
+	assert(src.base_layer + src.layer_count <= src_texture_ptr->layer_count);
+	assert(src_volume || src.offset.z == 0);
+
+	WebGPU_Texture *dst_texture_ptr = (WebGPU_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)dst.texture);
+	assert(dst_texture_ptr);
+	assert(opal_formatGetPlaneCount(src_texture_ptr->format) == opal_formatGetPlaneCount(dst_texture_ptr->format));
+
+	uint32_t dst_volume = (dst_texture_ptr->dimension == WGPUTextureDimension_3D);
+
+	assert(dst.base_layer + dst.layer_count <= dst_texture_ptr->layer_count);
+	assert(dst_volume || dst.offset.z == 0);
+
+	assert(src_volume || dst_volume || size.depth == 1);
+	assert((src_volume ? size.depth : src.layer_count) == (dst_volume ? size.depth : dst.layer_count));
 
 	WGPUImageCopyTexture src_texture_info = {0};
-	src_texture_info.texture = src_texture_view_ptr->texture;
-	src_texture_info.mipLevel = src_texture_view_ptr->base_mip;
+	src_texture_info.texture = src_texture_ptr->texture;
+	src_texture_info.mipLevel = src.mip;
 	src_texture_info.origin.x = src.offset.x;
 	src_texture_info.origin.y = src.offset.y;
-	src_texture_info.origin.z = src.offset.z;
-	src_texture_info.aspect = src_texture_view_ptr->aspect;
+	src_texture_info.origin.z = src_volume ? src.offset.z : src.base_layer;
+	src_texture_info.aspect = WGPUTextureAspect_All;
 
 	WGPUImageCopyTexture dst_texture_info = {0};
-	dst_texture_info.texture = dst_texture_view_ptr->texture;
-	dst_texture_info.mipLevel = dst_texture_view_ptr->base_mip;
+	dst_texture_info.texture = dst_texture_ptr->texture;
+	dst_texture_info.mipLevel = dst.mip;
 	dst_texture_info.origin.x = dst.offset.x;
 	dst_texture_info.origin.y = dst.offset.y;
-	dst_texture_info.origin.z = dst.offset.z;
-	dst_texture_info.aspect = dst_texture_view_ptr->aspect;
+	dst_texture_info.origin.z = dst_volume ? dst.offset.z : dst.base_layer;
+	dst_texture_info.aspect = WGPUTextureAspect_All;
 
 	WGPUExtent3D copy_info = {0};
 	copy_info.width = size.width;
 	copy_info.height = size.height;
-	copy_info.depthOrArrayLayers = size.depth;
+	copy_info.depthOrArrayLayers = src_volume ? size.depth : src.layer_count;
 
 	wgpuCommandEncoderCopyTextureToTexture(webgpu_encoder, &src_texture_info, &dst_texture_info, &copy_info);
 	return OPAL_SUCCESS;
@@ -3047,6 +3144,7 @@ static Opal_DeviceTable device_vtbl =
 	webgpu_deviceGetInfo,
 	webgpu_deviceGetQueue,
 	webgpu_deviceGetAccelerationStructurePrebuildInfo,
+	webgpu_deviceGetBufferTextureLayout,
 	webgpu_deviceGetSupportedSurfaceFormats,
 	webgpu_deviceGetSupportedPresentModes,
 	webgpu_deviceGetPreferredSurfaceFormat,

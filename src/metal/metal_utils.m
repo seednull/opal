@@ -195,21 +195,55 @@ NSUInteger metal_helperToSampleCount(Opal_Samples samples)
 	return metal_types[samples];
 }
 
-MTLTextureUsage metal_helperToTextureUsage(Opal_TextureUsageFlags flags)
+MTLPixelFormat metal_helperToPlanePixelFormat(Opal_TextureFormat format, uint32_t base_plane, uint32_t plane_count)
+{
+	uint32_t format_plane_count = opal_formatGetPlaneCount(format);
+	assert(plane_count > 0);
+	assert(base_plane + plane_count <= format_plane_count);
+
+	MTLPixelFormat pixel_format = metal_helperToPixelFormat(format);
+
+	if (plane_count == format_plane_count && base_plane == 0)
+		return pixel_format;
+
+	assert(plane_count == 1);
+	switch (pixel_format)
+	{
+		case MTLPixelFormatDepth32Float_Stencil8: return MTLPixelFormatX32_Stencil8;
+		case MTLPixelFormatDepth24Unorm_Stencil8: return MTLPixelFormatX24_Stencil8;
+		default: assert(0); return MTLPixelFormatInvalid;
+	}
+}
+
+MTLBlitOption metal_helperToBlitOption(Opal_TextureFormat format, uint32_t plane)
+{
+	if (opal_formatGetPlaneCount(format) == 1)
+	{
+		assert(plane == 0);
+		return MTLBlitOptionNone;
+	}
+
+	return (plane == OPAL_TEXTURE_PLANE_STENCIL) ? MTLBlitOptionStencilFromDepthStencil : MTLBlitOptionDepthFromDepthStencil;
+}
+
+MTLTextureUsage metal_helperToTextureUsage(Opal_TextureFormat format, Opal_TextureUsageFlags usage)
 {
 	MTLTextureUsage result = 0;
-	
-	if (flags & OPAL_TEXTURE_USAGE_NON_FRAGMENT_SHADER_SAMPLED)
+
+	if (usage & OPAL_TEXTURE_USAGE_NON_FRAGMENT_SHADER_SAMPLED)
 		result |= MTLTextureUsageShaderRead;
 
-	if (flags & OPAL_TEXTURE_USAGE_FRAGMENT_SHADER_SAMPLED)
+	if (usage & OPAL_TEXTURE_USAGE_FRAGMENT_SHADER_SAMPLED)
 		result |= MTLTextureUsageShaderRead;
 
-	if (flags & OPAL_TEXTURE_USAGE_UNORDERED_ACCESS)
+	if (usage & OPAL_TEXTURE_USAGE_UNORDERED_ACCESS)
 		result |= MTLTextureUsageShaderWrite;
 
-	if (flags & OPAL_TEXTURE_USAGE_FRAMEBUFFER_ATTACHMENT)
+	if (usage & OPAL_TEXTURE_USAGE_FRAMEBUFFER_ATTACHMENT)
 		result |= MTLTextureUsageRenderTarget;
+
+	if ((result & MTLTextureUsageShaderRead) && opal_formatGetPlaneCount(format) == 2)
+		result |= MTLTextureUsagePixelFormatView;
 
 	return result;
 }

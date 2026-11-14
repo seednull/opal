@@ -235,6 +235,8 @@ void Application::init(void *handle, uint32_t w, uint32_t h)
 		frame_texture_view_desc.mip_count = 1;
 		frame_texture_view_desc.base_layer = 0;
 		frame_texture_view_desc.layer_count = 1;
+		frame_texture_view_desc.base_plane = OPAL_TEXTURE_PLANE_COLOR;
+		frame_texture_view_desc.plane_count = 1;
 
 		result = opalCreateTextureView(device, &frame_texture_view_desc, &frame_texture_views[i]);
 		assert(result == OPAL_SUCCESS);
@@ -425,6 +427,8 @@ void Application::resize(uint32_t w, uint32_t h)
 		frame_texture_view_desc.mip_count = 1;
 		frame_texture_view_desc.base_layer = 0;
 		frame_texture_view_desc.layer_count = 1;
+		frame_texture_view_desc.base_plane = OPAL_TEXTURE_PLANE_COLOR;
+		frame_texture_view_desc.plane_count = 1;
 
 		result = opalCreateTextureView(device, &frame_texture_view_desc, &frame_texture_views[i]);
 		assert(result == OPAL_SUCCESS);
@@ -443,17 +447,18 @@ void Application::render()
 {
 	uint64_t index = current_frame % IN_FLIGHT_FRAMES;
 
+	Opal_Texture swapchain_texture = OPAL_NULL_HANDLE;
 	Opal_TextureView swapchain_texture_view = OPAL_NULL_HANDLE;
 	Opal_CommandAllocator command_allocator = command_allocators[index];
 	Opal_CommandBuffer command_buffer = command_buffers[index];
 
-	Opal_TextureView frame_texture_view = frame_texture_views[index];
+	Opal_Texture frame_texture = frame_textures[index];
 	Opal_DescriptorSet frame_descriptor_set = descriptor_sets[index];
 
 	Opal_Result result = opalWaitSemaphore(device, semaphore, wait_frame, WAIT_TIMEOUT_MS);
 	assert(result == OPAL_SUCCESS);
 
-	result = opalAcquire(device, swapchain, &swapchain_texture_view);
+	result = opalAcquire(device, swapchain, &swapchain_texture, &swapchain_texture_view);
 	assert(result == OPAL_SUCCESS);
 
 	result = opalResetCommandAllocator(device, command_allocator);
@@ -467,7 +472,7 @@ void Application::render()
 
 	Opal_TextureTransitionDesc compute_begin_transitions[] =
 	{
-		frame_texture_view, OPAL_TEXTURE_STATE_UNDEFINED, OPAL_TEXTURE_STATE_UNORDERED_ACCESS,
+		frame_texture, 0, 1, 0, 1, OPAL_TEXTURE_STATE_UNDEFINED, OPAL_TEXTURE_STATE_UNORDERED_ACCESS,
 	};
 
 	Opal_BarrierDesc compute_begin_barrier = {};
@@ -483,8 +488,8 @@ void Application::render()
 
 	Opal_TextureTransitionDesc compute_to_copy_transitions[] =
 	{
-		frame_texture_view, OPAL_TEXTURE_STATE_UNORDERED_ACCESS, OPAL_TEXTURE_STATE_COPY_SRC,
-		swapchain_texture_view, OPAL_TEXTURE_STATE_UNDEFINED, OPAL_TEXTURE_STATE_COPY_DST,
+		frame_texture, 0, 1, 0, 1, OPAL_TEXTURE_STATE_UNORDERED_ACCESS, OPAL_TEXTURE_STATE_COPY_SRC,
+		swapchain_texture, 0, 1, 0, 1, OPAL_TEXTURE_STATE_UNDEFINED, OPAL_TEXTURE_STATE_COPY_DST,
 	};
 
 	Opal_BarrierDesc compute_end_barrier = {};
@@ -543,8 +548,8 @@ void Application::render()
 
 	Opal_PassBarriersDesc copy_begin = { 1, &copy_begin_barrier };
 
-	Opal_TextureRegion src = { frame_texture_view, 0, 0, 0 };
-	Opal_TextureRegion dst = { swapchain_texture_view, 0, 0, 0 };
+	Opal_TextureRegion src = { frame_texture, 0, OPAL_TEXTURE_PLANE_COLOR, 0, 1, { 0, 0, 0 } };
+	Opal_TextureRegion dst = { swapchain_texture, 0, OPAL_TEXTURE_PLANE_COLOR, 0, 1, { 0, 0, 0 } };
 	Opal_Extent3D size = { width, height, 1 };
 
 	result = opalCmdBeginCopyPass(device, command_buffer, &copy_begin);
@@ -555,8 +560,8 @@ void Application::render()
 
 	Opal_TextureTransitionDesc copy_end_transitions[] =
 	{
-		frame_texture_view, OPAL_TEXTURE_STATE_COPY_SRC, OPAL_TEXTURE_STATE_UNORDERED_ACCESS,
-		swapchain_texture_view, OPAL_TEXTURE_STATE_COPY_DST, OPAL_TEXTURE_STATE_PRESENT,
+		frame_texture, 0, 1, 0, 1, OPAL_TEXTURE_STATE_COPY_SRC, OPAL_TEXTURE_STATE_UNORDERED_ACCESS,
+		swapchain_texture, 0, 1, 0, 1, OPAL_TEXTURE_STATE_COPY_DST, OPAL_TEXTURE_STATE_PRESENT,
 	};
 
 	Opal_BarrierDesc copy_end_barrier = {};

@@ -8,6 +8,9 @@
 #include "common/pool.h"
 #include "common/ring.h"
 
+#define WEBGPU_BYTES_PER_ROW_ALIGNMENT 256
+#define WEBGPU_DEPTH_STENCIL_OFFSET_ALIGNMENT 4
+
 typedef enum WebGPU_PassType_t
 {
 	WEBGPU_PASS_TYPE_NONE = 0,
@@ -93,16 +96,19 @@ typedef struct WebGPU_Texture_t
 {
 	WGPUTexture texture;
 	Opal_TextureFormat format;
-	WGPUTextureAspect aspect;
 	WGPUTextureDimension dimension;
+	uint32_t layer_count;
+	uint32_t swapchain_texture;
 } WebGPU_Texture;
 
 typedef struct WebGPU_TextureView_t
 {
 	WGPUTextureView texture_view;
-	WGPUTexture texture;
 	WGPUTextureAspect aspect;
-	uint32_t base_mip;
+	uint32_t layer_count;
+	uint32_t plane_count;
+	Opal_TextureFormat format;
+	uint32_t swapchain_texture;
 } WebGPU_TextureView;
 
 typedef struct WebGPU_Sampler_t
@@ -181,7 +187,8 @@ typedef struct WebGPU_ComputePipeline_t
 typedef struct WebGPU_Swapchain_t
 {
 	WGPUSwapChain swapchain;
-	WGPUTexture current_texture;
+	Opal_TextureFormat format;
+	Opal_Texture current_texture;
 	Opal_TextureView current_texture_view;
 	uint64_t semaphore_value;
 	uint64_t wait_value;
@@ -200,6 +207,7 @@ WGPUTextureFormat webgpu_helperToTextureFormat(Opal_TextureFormat format);
 Opal_TextureFormat webgpu_helperFromTextureFormat(WGPUTextureFormat format);
 uint32_t webgpu_helperToSampleCount(Opal_Samples samples);
 WGPUTextureAspect webgpu_helperToTextureAspect(Opal_TextureFormat format);
+WGPUTextureAspect webgpu_helperToTexturePlaneAspect(Opal_TextureFormat format, uint32_t base_plane, uint32_t plane_count);
 
 WGPUAddressMode webgpu_helperToAddressMode(Opal_SamplerAddressMode mode);
 WGPUFilterMode webgpu_helperToFilterMode(Opal_SamplerFilterMode mode);

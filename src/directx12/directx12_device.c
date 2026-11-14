@@ -6,7 +6,6 @@
 
 /*
  */
-static Opal_Result directx12_deviceDestroyTextureView(Opal_Device this, Opal_TextureView texture_view);
 static Opal_Result directx12_deviceDestroySwapchain(Opal_Device this, Opal_Swapchain swapchain);
 static Opal_Result directx12_deviceMapBuffer(Opal_Device this, Opal_Buffer buffer, void **ptr);
 static Opal_Result directx12_deviceUnmapBuffer(Opal_Device this, Opal_Buffer buffer);
@@ -176,10 +175,10 @@ static void directx12_cmdResourceBarrier(DirectX12_Device *device_ptr, DirectX12
 		{
 			const Opal_TextureTransitionDesc *opal_transition = &opal_barrier->texture_transitions[j];
 
-			DirectX12_TextureView *texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)opal_transition->texture_view);
-			assert(texture_view_ptr);
+			DirectX12_Texture *texture_ptr = (DirectX12_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)opal_transition->texture);
+			assert(texture_ptr);
 
-			num_barriers += texture_view_ptr->num_subresources;
+			num_barriers += opal_transition->mip_count * opal_transition->layer_count * texture_ptr->plane_count;
 		}
 	}
 
@@ -232,24 +231,53 @@ static void directx12_cmdResourceBarrier(DirectX12_Device *device_ptr, DirectX12
 		{
 			const Opal_TextureTransitionDesc *opal_transition = &opal_barrier->texture_transitions[j];
 
-			DirectX12_TextureView *texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)opal_transition->texture_view);
-			assert(texture_view_ptr);
+			DirectX12_Texture *texture_ptr = (DirectX12_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)opal_transition->texture);
+			assert(texture_ptr);
+			assert(opal_transition->mip_count > 0);
+			assert(opal_transition->layer_count > 0);
+			assert(opal_transition->base_mip + opal_transition->mip_count <= texture_ptr->mip_count);
+			assert(opal_transition->base_layer + opal_transition->layer_count <= texture_ptr->layer_count);
 
-			for (uint32_t k = 0; k < texture_view_ptr->num_subresources; ++k)
+			D3D12_RESOURCE_STATES state_before = directx12_helperToTextureState(texture_ptr->opal_format, texture_ptr->usage, opal_transition->state_before);
+			D3D12_RESOURCE_STATES state_after = directx12_helperToTextureState(texture_ptr->opal_format, texture_ptr->usage, opal_transition->state_after);
+
+			if (state_before == state_after)
+				continue;
+
+			BOOL all_mips = opal_transition->base_mip == 0 && opal_transition->mip_count == texture_ptr->mip_count;
+			BOOL all_layers = opal_transition->base_layer == 0 && opal_transition->layer_count == texture_ptr->layer_count;
+
+			if (all_mips && all_layers)
 			{
-				D3D12_RESOURCE_STATES state_before = directx12_helperToTextureState(texture_view_ptr->opal_format, texture_view_ptr->usage, opal_transition->state_before);
-				D3D12_RESOURCE_STATES state_after = directx12_helperToTextureState(texture_view_ptr->opal_format, texture_view_ptr->usage, opal_transition->state_after);
-
-				if (state_before == state_after)
-					continue;
-
 				D3D12_RESOURCE_BARRIER *d3d12_barrier = &d3d12_barriers[num_barriers++];
 				d3d12_barrier->Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 				d3d12_barrier->Transition.StateBefore = state_before;
 				d3d12_barrier->Transition.StateAfter = state_after;
-				d3d12_barrier->Transition.pResource = texture_view_ptr->texture;
-				d3d12_barrier->Transition.Subresource = texture_view_ptr->subresource_index + k;
+				d3d12_barrier->Transition.pResource = texture_ptr->texture;
+				d3d12_barrier->Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 				d3d12_barrier->Flags = flags;
+
+				continue;
+			}
+
+			for (uint32_t plane = 0; plane < texture_ptr->plane_count; ++plane)
+			{
+				for (uint32_t layer_index = 0; layer_index < opal_transition->layer_count; ++layer_index)
+				{
+					uint32_t layer = opal_transition->base_layer + opal_transition->base_layer;
+					for (uint32_t mip_index = 0; mip_index < 0 + opal_transition->mip_count; ++mip_index)
+					{
+						uint32_t mip = opal_transition->base_mip + mip_index;
+
+						D3D12_RESOURCE_BARRIER *d3d12_barrier = &d3d12_barriers[num_barriers++];
+						d3d12_barrier->Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+						d3d12_barrier->Transition.StateBefore = state_before;
+						d3d12_barrier->Transition.StateAfter = state_after;
+						d3d12_barrier->Transition.pResource = texture_ptr->texture;
+						d3d12_barrier->Transition.Subresource = directx12_helperToSubresourceIndex(mip, layer, plane, texture_ptr->mip_count, texture_ptr->layer_count);
+						d3d12_barrier->Flags = flags;
+					}
+				}
 			}
 		}
 	}
@@ -286,12 +314,12 @@ static void directx12_cmdMemoryBarrier(DirectX12_Device *device_ptr, DirectX12_C
 
 	for (uint32_t i = 0; i < barriers->num_textures; ++i)
 	{
-		DirectX12_TextureView *texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)barriers->textures[i]);
-		assert(texture_view_ptr);
+		DirectX12_Texture *texture_ptr = (DirectX12_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)barriers->textures[i]);
+		assert(texture_ptr);
 
 		D3D12_RESOURCE_BARRIER *d3d12_barrier = &d3d12_barriers[num_barriers++];
 		d3d12_barrier->Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-		d3d12_barrier->UAV.pResource = texture_view_ptr->texture;
+		d3d12_barrier->UAV.pResource = texture_ptr->texture;
 	}
 
 	if (num_barriers > 0)
@@ -652,9 +680,25 @@ static void directx12_destroyRaytracePipeline(DirectX12_Device *device_ptr, Dire
 
 static void directx12_destroySwapchain(DirectX12_Device *device_ptr, DirectX12_Swapchain *swapchain_ptr)
 {
-	OPAL_UNUSED(device_ptr);
+	assert(device_ptr);
 	assert(swapchain_ptr);
 
+	for (uint32_t i = 0; i < swapchain_ptr->num_textures; ++i)
+	{
+		DirectX12_TextureView *texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)swapchain_ptr->texture_views[i]);
+		assert(texture_view_ptr);
+
+		DirectX12_Texture *texture_ptr = (DirectX12_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)swapchain_ptr->textures[i]);
+		assert(texture_ptr);
+
+		directx12_destroyTextureView(device_ptr, texture_view_ptr);
+		ID3D12Resource_Release(texture_ptr->texture);
+
+		opal_poolRemoveElement(&device_ptr->texture_views, (Opal_PoolHandle)swapchain_ptr->texture_views[i]);
+		opal_poolRemoveElement(&device_ptr->textures, (Opal_PoolHandle)swapchain_ptr->textures[i]);
+	}
+
+	free(swapchain_ptr->textures);
 	free(swapchain_ptr->texture_views);
 
 	if (swapchain_ptr->swapchain)
@@ -768,6 +812,56 @@ static Opal_Result directx12_deviceGetAccelerationStructurePrebuildInfo(Opal_Dev
 	info->acceleration_structure_size = build_info.ResultDataMaxSizeInBytes;
 	info->build_scratch_size = build_info.ScratchDataSizeInBytes;
 	info->update_scratch_size = build_info.UpdateScratchDataSizeInBytes;
+
+	return OPAL_SUCCESS;
+}
+
+static Opal_Result directx12_deviceGetBufferTextureLayout(Opal_Device this, Opal_TextureFormat format, uint32_t plane, Opal_Extent3D size, uint32_t layer_count, Opal_BufferTextureLayout *layout)
+{
+	assert(this);
+	assert(layout);
+	assert(size.width > 0);
+	assert(size.height > 0);
+	assert(size.depth > 0);
+	assert(layer_count > 0);
+	assert(size.depth == 1 || layer_count == 1);
+
+	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+
+	DXGI_FORMAT dxgi_format = directx12_helperToDXGITextureFormat(format);
+	if (dxgi_format == DXGI_FORMAT_UNKNOWN)
+		return OPAL_TEXTURE_FORMAT_NOT_SUPPORTED;
+
+	Opal_FormatBlock block = opal_formatGetBlock(opal_formatToPlaneCopyFormat(format, plane));
+	assert(block.size > 0);
+
+	D3D12_RESOURCE_DESC texture_info = {0};
+	texture_info.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	texture_info.Width = alignUp(size.width, block.width);
+	texture_info.Height = alignUp(size.height, block.height);
+	texture_info.DepthOrArraySize = 1;
+	texture_info.MipLevels = 1;
+	texture_info.Format = dxgi_format;
+	texture_info.SampleDesc.Count = 1;
+	texture_info.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+
+	D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {0};
+	UINT num_rows = 0;
+	UINT64 total_size = 0;
+
+	ID3D12Device_GetCopyableFootprints(device_ptr->device, &texture_info, plane, 1, 0, &footprint, &num_rows, NULL, &total_size);
+	if (total_size == UINT64_MAX)
+		return OPAL_DIRECTX12_ERROR;
+
+	uint64_t slice_size = (uint64_t)footprint.Footprint.RowPitch * num_rows;
+	if (layer_count > 1)
+		slice_size = alignUpul(slice_size, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+
+	layout->offset_alignment = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+	layout->size = slice_size * size.depth * layer_count;
+	layout->slice_size = slice_size;
+	layout->row_size = footprint.Footprint.RowPitch;
+	layout->num_rows = num_rows;
 
 	return OPAL_SUCCESS;
 }
@@ -975,6 +1069,7 @@ static Opal_Result directx12_deviceCreateTexture(Opal_Device this, const Opal_Te
 	assert(this);
 	assert(desc);
 	assert(texture);
+	assert(desc->type != OPAL_TEXTURE_TYPE_3D || desc->layer_count == 1);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
 	ID3D12Device *d3d12_device = device_ptr->device;
@@ -1029,13 +1124,15 @@ static Opal_Result directx12_deviceCreateTexture(Opal_Device this, const Opal_Te
 	DirectX12_Texture result = {0};
 	result.texture = d3d12_texture;
 	result.format = typed_format;
-	result.width = texture_info.Width;
-	result.height = texture_info.Height;
-	result.depth = (desc->type != OPAL_TEXTURE_TYPE_3D) ? texture_info.DepthOrArraySize : 1;
+	result.dimension = texture_info.Dimension;
+	result.mip_count = texture_info.MipLevels;
+	result.layer_count = desc->layer_count;
+	result.plane_count = opal_formatGetPlaneCount(desc->format);
 	result.samples = texture_info.SampleDesc.Count;
 	result.allocation = allocation;
 	result.usage = desc->usage;
 	result.opal_format = desc->format;
+	result.swapchain_texture = FALSE;
 
 	*texture = (Opal_Texture)opal_poolAddElement(&device_ptr->textures, &result);
 	return OPAL_SUCCESS;
@@ -1050,12 +1147,16 @@ static Opal_Result directx12_deviceCreateTextureView(Opal_Device this, const Opa
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
 	DirectX12_Texture *texture_ptr = (DirectX12_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)desc->texture);
 	assert(texture_ptr);
+	assert(texture_ptr->swapchain_texture == FALSE);
+	assert(desc->plane_count > 0);
+	assert(desc->base_plane + desc->plane_count <= texture_ptr->plane_count);
 
 	DXGI_FORMAT format = texture_ptr->format;
 	UINT samples = texture_ptr->samples;
+	UINT plane = desc->base_plane;
 
 	D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {0};
-	srv_desc.Format = directx12_helperToDepthShaderResourceFormat(format);
+	srv_desc.Format = directx12_helperToShaderResourceFormat(format, plane);
 	srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 
 	D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc = {0};
@@ -1072,19 +1173,26 @@ static Opal_Result directx12_deviceCreateTextureView(Opal_Device this, const Opa
 	{
 		case OPAL_TEXTURE_VIEW_TYPE_1D:
 		{
-			srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE1D;
-			srv_desc.Texture1D.MostDetailedMip = desc->base_mip;
-			srv_desc.Texture1D.MipLevels = desc->mip_count;
-			srv_desc.Texture1D.ResourceMinLODClamp = 0.0f;
+			if (desc->base_layer == 0)
+			{
+				srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE1D;
+				srv_desc.Texture1D.MostDetailedMip = desc->base_mip;
+				srv_desc.Texture1D.MipLevels = desc->mip_count;
+				srv_desc.Texture1D.ResourceMinLODClamp = 0.0f;
 
-			uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE1D;
-			uav_desc.Texture1D.MipSlice = desc->base_mip;
+				uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE1D;
+				uav_desc.Texture1D.MipSlice = desc->base_mip;
+			}
 
-			rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE1D;
-			rtv_desc.Texture1D.MipSlice = desc->base_mip;
+			rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE1DARRAY;
+			rtv_desc.Texture1DArray.MipSlice = desc->base_mip;
+			rtv_desc.Texture1DArray.FirstArraySlice = desc->base_layer;
+			rtv_desc.Texture1DArray.ArraySize = 1;
 
-			dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE1D;
-			dsv_desc.Texture1D.MipSlice = desc->base_mip;
+			dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE1DARRAY;
+			dsv_desc.Texture1DArray.MipSlice = desc->base_mip;
+			dsv_desc.Texture1DArray.FirstArraySlice = desc->base_layer;
+			dsv_desc.Texture1DArray.ArraySize = 1;
 		}
 		break;
 
@@ -1092,28 +1200,42 @@ static Opal_Result directx12_deviceCreateTextureView(Opal_Device this, const Opa
 		{
 			if (samples == 1)
 			{
-				srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-				srv_desc.Texture2D.MostDetailedMip = desc->base_mip;
-				srv_desc.Texture2D.MipLevels = desc->mip_count;
-				srv_desc.Texture2D.PlaneSlice = 0;
-				srv_desc.Texture2D.ResourceMinLODClamp = 0.0f;
+				if (desc->base_layer == 0)
+				{
+					srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+					srv_desc.Texture2D.MostDetailedMip = desc->base_mip;
+					srv_desc.Texture2D.MipLevels = desc->mip_count;
+					srv_desc.Texture2D.PlaneSlice = plane;
+					srv_desc.Texture2D.ResourceMinLODClamp = 0.0f;
 
-				uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-				uav_desc.Texture2D.MipSlice = desc->base_mip;
-				uav_desc.Texture2D.PlaneSlice = 0;
+					uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+					uav_desc.Texture2D.MipSlice = desc->base_mip;
+					uav_desc.Texture2D.PlaneSlice = 0;
+				}
 
-				rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
-				rtv_desc.Texture2D.MipSlice = desc->base_mip;
-				rtv_desc.Texture2D.PlaneSlice = 0;
+				rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+				rtv_desc.Texture2DArray.MipSlice = desc->base_mip;
+				rtv_desc.Texture2DArray.FirstArraySlice = desc->base_layer;
+				rtv_desc.Texture2DArray.ArraySize = 1;
+				rtv_desc.Texture2DArray.PlaneSlice = 0;
 
-				dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-				dsv_desc.Texture2D.MipSlice = desc->base_mip;
+				dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+				dsv_desc.Texture2DArray.MipSlice = desc->base_mip;
+				dsv_desc.Texture2DArray.FirstArraySlice = desc->base_layer;
+				dsv_desc.Texture2DArray.ArraySize = 1;
 			}
 			else
 			{
-				srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
-				rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DMS;
-				dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMS;
+				if (desc->base_layer == 0)
+					srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+
+				rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DMSARRAY;
+				rtv_desc.Texture2DMSArray.FirstArraySlice = desc->base_layer;
+				rtv_desc.Texture2DMSArray.ArraySize = 1;
+
+				dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMSARRAY;
+				dsv_desc.Texture2DMSArray.FirstArraySlice = desc->base_layer;
+				dsv_desc.Texture2DMSArray.ArraySize = 1;
 			}
 		}
 		break;
@@ -1127,7 +1249,7 @@ static Opal_Result directx12_deviceCreateTextureView(Opal_Device this, const Opa
 				srv_desc.Texture2DArray.MipLevels = desc->mip_count;
 				srv_desc.Texture2DArray.FirstArraySlice = desc->base_layer;
 				srv_desc.Texture2DArray.ArraySize = desc->layer_count;
-				srv_desc.Texture2DArray.PlaneSlice = 0;
+				srv_desc.Texture2DArray.PlaneSlice = plane;
 				srv_desc.Texture2DArray.ResourceMinLODClamp = 0.0f;
 
 				uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
@@ -1153,11 +1275,11 @@ static Opal_Result directx12_deviceCreateTextureView(Opal_Device this, const Opa
 				srv_desc.Texture2DMSArray.FirstArraySlice = desc->base_layer;
 				srv_desc.Texture2DMSArray.ArraySize = desc->layer_count;
 
-				rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+				rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DMSARRAY;
 				rtv_desc.Texture2DMSArray.FirstArraySlice = desc->base_layer;
 				rtv_desc.Texture2DMSArray.ArraySize = desc->layer_count;
 
-				dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+				dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMSARRAY;
 				dsv_desc.Texture2DMSArray.FirstArraySlice = desc->base_layer;
 				dsv_desc.Texture2DMSArray.ArraySize = desc->layer_count;
 			}
@@ -1166,10 +1288,13 @@ static Opal_Result directx12_deviceCreateTextureView(Opal_Device this, const Opa
 
 		case OPAL_TEXTURE_VIEW_TYPE_CUBE:
 		{
-			srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
-			srv_desc.TextureCube.MostDetailedMip = desc->base_mip;
-			srv_desc.TextureCube.MipLevels = desc->mip_count;
-			srv_desc.TextureCube.ResourceMinLODClamp = 0.0f;
+			if (desc->base_layer == 0)
+			{
+				srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+				srv_desc.TextureCube.MostDetailedMip = desc->base_mip;
+				srv_desc.TextureCube.MipLevels = desc->mip_count;
+				srv_desc.TextureCube.ResourceMinLODClamp = 0.0f;
+			}
 		}
 		break;
 
@@ -1199,7 +1324,7 @@ static Opal_Result directx12_deviceCreateTextureView(Opal_Device this, const Opa
 			rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE3D;
 			rtv_desc.Texture3D.MipSlice = desc->base_mip;
 			rtv_desc.Texture3D.FirstWSlice = 0;
-			rtv_desc.Texture3D.WSize = (UINT)-1;
+			rtv_desc.Texture3D.WSize = 1;
 		}
 		break;
 	}
@@ -1209,15 +1334,14 @@ static Opal_Result directx12_deviceCreateTextureView(Opal_Device this, const Opa
 	// create opal struct
 	DirectX12_TextureView result = {0};
 	result.texture = texture_ptr->texture;
-	result.format = texture_ptr->format;
-	result.subresource_index = desc->base_mip + desc->base_layer * desc->mip_count;
-	result.num_subresources = desc->layer_count * desc->mip_count;
 	memcpy(&result.srv_desc, &srv_desc, sizeof(D3D12_SHADER_RESOURCE_VIEW_DESC));
 	memcpy(&result.uav_desc, &uav_desc, sizeof(D3D12_UNORDERED_ACCESS_VIEW_DESC));
 	memcpy(&result.rtv_desc, &rtv_desc, sizeof(D3D12_RENDER_TARGET_VIEW_DESC));
 	memcpy(&result.dsv_desc, &dsv_desc, sizeof(D3D12_DEPTH_STENCIL_VIEW_DESC));
-	result.usage = texture_ptr->usage;
+	result.layer_count = desc->layer_count;
+	result.plane_count = desc->plane_count;
 	result.opal_format = texture_ptr->opal_format;
+	result.swapchain_texture = FALSE;
 
 	*texture_view = (Opal_TextureView)opal_poolAddElement(&device_ptr->texture_views, &result);
 	return OPAL_SUCCESS;
@@ -2665,6 +2789,9 @@ static Opal_Result directx12_deviceCreateSwapchain(Opal_Device this, const Opal_
 		return OPAL_DIRECTX12_ERROR;
 	}
 
+	Opal_Texture *textures = (Opal_Texture *)malloc(sizeof(Opal_Texture) * num_textures);
+	memset(textures, OPAL_NULL_HANDLE, sizeof(Opal_Texture) * num_textures);
+
 	Opal_TextureView *texture_views = (Opal_TextureView *)malloc(sizeof(Opal_TextureView) * num_textures);
 	memset(texture_views, OPAL_NULL_HANDLE, sizeof(Opal_TextureView) * num_textures);
 
@@ -2680,7 +2807,6 @@ static Opal_Result directx12_deviceCreateSwapchain(Opal_Device this, const Opal_
 			break;
 		}
 
-		result.format = format;
 		result.srv_desc.Format = format;
 		result.srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 		result.srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -2696,24 +2822,54 @@ static Opal_Result directx12_deviceCreateSwapchain(Opal_Device this, const Opal_
 		result.dsv_desc.Flags = D3D12_DSV_FLAG_NONE;
 		result.dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
 
-		result.subresource_index = 0;
-		result.num_subresources = 1;
-		result.usage = desc->usage;
+		result.layer_count = 1;
+		result.plane_count = 1;
 		result.opal_format = desc->format.texture_format;
+		result.swapchain_texture = TRUE;
 
 		texture_views[i] = (Opal_TextureView)opal_poolAddElement(&device_ptr->texture_views, &result);
+
+		ID3D12Resource_AddRef(result.texture);
+
+		DirectX12_Texture texture_result = {0};
+		texture_result.texture = result.texture;
+		texture_result.format = format;
+		texture_result.dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+		texture_result.mip_count = 1;
+		texture_result.layer_count = 1;
+		texture_result.plane_count = 1;
+		texture_result.samples = 1;
+		texture_result.usage = desc->usage;
+		texture_result.opal_format = desc->format.texture_format;
+		texture_result.swapchain_texture = TRUE;
+
+		textures[i] = (Opal_Texture)opal_poolAddElement(&device_ptr->textures, &texture_result);
 	}
 
 	if (success != TRUE)
 	{
 		for (uint32_t i = 0; i < num_textures; ++i)
 		{
-			if (texture_views[i] == OPAL_NULL_HANDLE)
-				continue;
+			if (texture_views[i] != OPAL_NULL_HANDLE)
+			{
+				DirectX12_TextureView *texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)texture_views[i]);
+				assert(texture_view_ptr);
 
-			directx12_deviceDestroyTextureView(this, texture_views[i]);
+				directx12_destroyTextureView(device_ptr, texture_view_ptr);
+				opal_poolRemoveElement(&device_ptr->texture_views, (Opal_PoolHandle)texture_views[i]);
+			}
+
+			if (textures[i] != OPAL_NULL_HANDLE)
+			{
+				DirectX12_Texture *texture_ptr = (DirectX12_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)textures[i]);
+				assert(texture_ptr);
+
+				ID3D12Resource_Release(texture_ptr->texture);
+				opal_poolRemoveElement(&device_ptr->textures, (Opal_PoolHandle)textures[i]);
+			}
 		}
 
+		free(textures);
 		free(texture_views);
 		IDXGISwapChain3_Release(d3d12_swapchain3);
 		return OPAL_DIRECTX12_ERROR;
@@ -2722,6 +2878,7 @@ static Opal_Result directx12_deviceCreateSwapchain(Opal_Device this, const Opal_
 	// create opal struct
 	DirectX12_Swapchain result = {0};
 	result.swapchain = d3d12_swapchain3;
+	result.textures = textures;
 	result.texture_views = texture_views;
 	result.current_index = IDXGISwapChain3_GetCurrentBackBufferIndex(d3d12_swapchain3);
 	result.num_textures = num_textures;
@@ -2802,6 +2959,7 @@ static Opal_Result directx12_deviceDestroyTexture(Opal_Device this, Opal_Texture
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
 	DirectX12_Texture *texture_ptr = (DirectX12_Texture *)opal_poolGetElement(&device_ptr->textures, handle);
 	assert(texture_ptr);
+	assert(texture_ptr->swapchain_texture == FALSE);
 
 	opal_poolRemoveElement(&device_ptr->textures, handle);
 
@@ -2820,6 +2978,7 @@ static Opal_Result directx12_deviceDestroyTextureView(Opal_Device this, Opal_Tex
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
 	DirectX12_TextureView *texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, handle);
 	assert(texture_view_ptr);
+	assert(texture_view_ptr->swapchain_texture == FALSE);
 
 	opal_poolRemoveElement(&device_ptr->texture_views, handle);
 
@@ -3056,9 +3215,6 @@ static Opal_Result directx12_deviceDestroySwapchain(Opal_Device this, Opal_Swapc
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
 	DirectX12_Swapchain *swapchain_ptr = (DirectX12_Swapchain *)opal_poolGetElement(&device_ptr->swapchains, handle);
 	assert(swapchain_ptr);
-
-	for (uint32_t i = 0; i < swapchain_ptr->num_textures; ++i)
-		directx12_deviceDestroyTextureView(this, swapchain_ptr->texture_views[i]);
 
 	opal_poolRemoveElement(&device_ptr->swapchains, handle);
 
@@ -3847,6 +4003,8 @@ static Opal_Result directx12_deviceUpdateDescriptorSet(Opal_Device this, Opal_De
 				{
 					DirectX12_TextureView *texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)entry->data.texture_view);
 					assert(texture_view_ptr);
+					assert(texture_view_ptr->plane_count == 1);
+					assert(texture_view_ptr->srv_desc.ViewDimension != D3D12_SRV_DIMENSION_UNKNOWN);
 
 					ID3D12Device_CreateShaderResourceView(device_ptr->device, texture_view_ptr->texture, &texture_view_ptr->srv_desc, dst_handle);
 				}
@@ -3893,6 +4051,8 @@ static Opal_Result directx12_deviceUpdateDescriptorSet(Opal_Device this, Opal_De
 				{
 					DirectX12_TextureView *texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)entry->data.texture_view);
 					assert(texture_view_ptr);
+					assert(texture_view_ptr->plane_count == 1);
+					assert(texture_view_ptr->uav_desc.ViewDimension != D3D12_UAV_DIMENSION_UNKNOWN);
 
 					ID3D12Device_CreateUnorderedAccessView(device_ptr->device, texture_view_ptr->texture, NULL, &texture_view_ptr->uav_desc, dst_handle);
 				}
@@ -4127,10 +4287,11 @@ static Opal_Result directx12_deviceSubmit(Opal_Device this, Opal_Queue queue, co
 	return OPAL_SUCCESS;
 }
 
-static Opal_Result directx12_deviceAcquire(Opal_Device this, Opal_Swapchain swapchain, Opal_TextureView *texture_view)
+static Opal_Result directx12_deviceAcquire(Opal_Device this, Opal_Swapchain swapchain, Opal_Texture *texture, Opal_TextureView *texture_view)
 {
 	assert(this);
 	assert(swapchain);
+	assert(texture);
 	assert(texture_view);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
@@ -4139,6 +4300,7 @@ static Opal_Result directx12_deviceAcquire(Opal_Device this, Opal_Swapchain swap
 	assert(swapchain_ptr);
 	assert(swapchain_ptr->current_index < swapchain_ptr->num_textures);
 
+	*texture = swapchain_ptr->textures[swapchain_ptr->current_index];
 	*texture_view = swapchain_ptr->texture_views[swapchain_ptr->current_index];
 	return OPAL_SUCCESS;
 }
@@ -4225,8 +4387,10 @@ static Opal_Result directx12_deviceCmdBeginGraphicsPass(Opal_Device this, Opal_C
 			const Opal_FramebufferAttachment *opal_attachment = &framebuffer->color_attachments[i];
 			const DirectX12_TextureView *texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)opal_attachment->texture_view);
 			assert(texture_view_ptr);
+			assert(texture_view_ptr->layer_count == 1);
 
 			const DirectX12_TextureView *resolve_texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)opal_attachment->resolve_texture_view);
+			assert(resolve_texture_view_ptr == NULL || resolve_texture_view_ptr->layer_count == 1);
 
 			D3D12_RENDER_PASS_RENDER_TARGET_DESC *attachment = &color_render_targets[i];
 
@@ -4273,6 +4437,8 @@ static Opal_Result directx12_deviceCmdBeginGraphicsPass(Opal_Device this, Opal_C
 
 		const DirectX12_TextureView *texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)opal_attachment->texture_view);
 		assert(texture_view_ptr);
+		assert(texture_view_ptr->layer_count == 1);
+		assert(texture_view_ptr->plane_count == opal_formatGetPlaneCount(texture_view_ptr->opal_format));
 
 		// descriptor
 		ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(device_ptr->framebuffer_descriptor_heap.dsv_heap, &depth_stencil_target.cpuDescriptor);
@@ -4920,6 +5086,10 @@ static Opal_Result directx12_deviceCmdCopyBufferToTexture(Opal_Device this, Opal
 {
 	assert(this);
 	assert(command_buffer);
+	assert(src.slice_size >= (uint64_t)src.row_size * src.num_rows);
+	assert(size.depth == 1 || src.slice_size == (uint64_t)src.row_size * src.num_rows);
+	assert(dst.layer_count > 0);
+	assert(dst.layer_count == 1 || isAlignedul(src.slice_size, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT));
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
 
@@ -4930,33 +5100,49 @@ static Opal_Result directx12_deviceCmdCopyBufferToTexture(Opal_Device this, Opal
 	DirectX12_Buffer *src_buffer_ptr = (DirectX12_Buffer *)opal_poolGetElement(&device_ptr->buffers, (Opal_PoolHandle)src.buffer);
 	assert(src_buffer_ptr);
 
-	DirectX12_TextureView *dst_texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)dst.texture_view);
-	assert(dst_texture_view_ptr);
+	DirectX12_Texture *dst_texture_ptr = (DirectX12_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)dst.texture);
+	assert(dst_texture_ptr);
+	assert(dst.mip < dst_texture_ptr->mip_count);
+	assert(dst.plane < dst_texture_ptr->plane_count);
+	assert(dst.base_layer + dst.layer_count <= dst_texture_ptr->layer_count);
+	assert(dst_texture_ptr->dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D || (dst.offset.z == 0 && size.depth == 1));
+
+	Opal_FormatBlock block = opal_formatGetBlock(opal_formatToPlaneCopyFormat(dst_texture_ptr->opal_format, dst.plane));
+	assert(block.size > 0);
 
 	D3D12_TEXTURE_COPY_LOCATION src_location = {0};
 	src_location.pResource = src_buffer_ptr->buffer;
 	src_location.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-	src_location.PlacedFootprint.Offset = src.offset;
-	src_location.PlacedFootprint.Footprint.Format = dst_texture_view_ptr->format;
-	src_location.PlacedFootprint.Footprint.Depth = (UINT)size.depth;
-	src_location.PlacedFootprint.Footprint.Width = size.width;
-	src_location.PlacedFootprint.Footprint.Height = size.height;
-	src_location.PlacedFootprint.Footprint.RowPitch = (UINT)src.row_size;
+	src_location.PlacedFootprint.Footprint.Format = directx12_helperToFootprintFormat(dst_texture_ptr->format, dst.plane);
+	src_location.PlacedFootprint.Footprint.Width = alignUp(size.width, block.width);
+	src_location.PlacedFootprint.Footprint.Height = src.num_rows * block.height;
+	src_location.PlacedFootprint.Footprint.Depth = size.depth;
+	src_location.PlacedFootprint.Footprint.RowPitch = src.row_size;
 
 	D3D12_TEXTURE_COPY_LOCATION dst_location = {0};
-	dst_location.pResource = dst_texture_view_ptr->texture;
+	dst_location.pResource = dst_texture_ptr->texture;
 	dst_location.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-	dst_location.SubresourceIndex = dst_texture_view_ptr->subresource_index;
 
-	ID3D12GraphicsCommandList6_CopyTextureRegion(
-		command_buffer_ptr->list,
-		&dst_location,
-		dst.offset.x,
-		dst.offset.y,
-		dst.offset.z,
-		&src_location,
-		NULL
-	);
+	D3D12_BOX src_region = {0};
+	src_region.right = alignUp(size.width, block.width);
+	src_region.bottom = alignUp(size.height, block.height);
+	src_region.back = size.depth;
+
+	for (UINT i = 0; i < dst.layer_count; ++i)
+	{
+		src_location.PlacedFootprint.Offset = src.offset + i * src.slice_size;
+		dst_location.SubresourceIndex = directx12_helperToSubresourceIndex(dst.mip, dst.base_layer + i, dst.plane, dst_texture_ptr->mip_count, dst_texture_ptr->layer_count);
+
+		ID3D12GraphicsCommandList6_CopyTextureRegion(
+			command_buffer_ptr->list,
+			&dst_location,
+			dst.offset.x,
+			dst.offset.y,
+			dst.offset.z,
+			&src_location,
+			&src_region
+		);
+	}
 
 	return OPAL_SUCCESS;
 }
@@ -4965,6 +5151,10 @@ static Opal_Result directx12_deviceCmdCopyTextureToBuffer(Opal_Device this, Opal
 {
 	assert(this);
 	assert(command_buffer);
+	assert(src.layer_count > 0);
+	assert(dst.slice_size >= (uint64_t)dst.row_size * dst.num_rows);
+	assert(size.depth == 1 || dst.slice_size == (uint64_t)dst.row_size * dst.num_rows);
+	assert(src.layer_count == 1 || isAlignedul(dst.slice_size, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT));
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
 
@@ -4972,16 +5162,22 @@ static Opal_Result directx12_deviceCmdCopyTextureToBuffer(Opal_Device this, Opal
 	assert(command_buffer_ptr);
 	assert(command_buffer_ptr->pass == DIRECTX12_PASS_TYPE_COPY);
 
-	DirectX12_TextureView *src_texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)src.texture_view);
-	assert(src_texture_view_ptr);
+	DirectX12_Texture *src_texture_ptr = (DirectX12_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)src.texture);
+	assert(src_texture_ptr);
+	assert(src.mip < src_texture_ptr->mip_count);
+	assert(src.plane < src_texture_ptr->plane_count);
+	assert(src.base_layer + src.layer_count <= src_texture_ptr->layer_count);
+	assert(src_texture_ptr->dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D || (src.offset.z == 0 && size.depth == 1));
 
 	DirectX12_Buffer *dst_buffer_ptr = (DirectX12_Buffer *)opal_poolGetElement(&device_ptr->buffers, (Opal_PoolHandle)dst.buffer);
 	assert(dst_buffer_ptr);
 
+	Opal_FormatBlock block = opal_formatGetBlock(opal_formatToPlaneCopyFormat(src_texture_ptr->opal_format, src.plane));
+	assert(block.size > 0);
+
 	D3D12_TEXTURE_COPY_LOCATION src_location = {0};
-	src_location.pResource = src_texture_view_ptr->texture;
+	src_location.pResource = src_texture_ptr->texture;
 	src_location.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-	src_location.SubresourceIndex = src_texture_view_ptr->subresource_index;
 
 	D3D12_BOX src_region = {0};
 	src_region.left = src.offset.x;
@@ -4994,22 +5190,27 @@ static Opal_Result directx12_deviceCmdCopyTextureToBuffer(Opal_Device this, Opal
 	D3D12_TEXTURE_COPY_LOCATION dst_location = {0};
 	dst_location.pResource = dst_buffer_ptr->buffer;
 	dst_location.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-	dst_location.PlacedFootprint.Offset = dst.offset;
-	dst_location.PlacedFootprint.Footprint.Format = src_texture_view_ptr->format;
-	dst_location.PlacedFootprint.Footprint.Depth = (UINT)size.depth;
-	dst_location.PlacedFootprint.Footprint.Width = size.width;
-	dst_location.PlacedFootprint.Footprint.Height = size.height;
-	dst_location.PlacedFootprint.Footprint.RowPitch = (UINT)dst.row_size;
+	dst_location.PlacedFootprint.Footprint.Format = directx12_helperToFootprintFormat(src_texture_ptr->format, src.plane);
+	dst_location.PlacedFootprint.Footprint.Width = alignUp(size.width, block.width);
+	dst_location.PlacedFootprint.Footprint.Height = dst.num_rows * block.height;
+	dst_location.PlacedFootprint.Footprint.Depth = size.depth;
+	dst_location.PlacedFootprint.Footprint.RowPitch = dst.row_size;
 
-	ID3D12GraphicsCommandList6_CopyTextureRegion(
-		command_buffer_ptr->list,
-		&dst_location,
-		0,
-		0,
-		0,
-		&src_location,
-		&src_region
-	);
+	for (UINT i = 0; i < src.layer_count; ++i)
+	{
+		src_location.SubresourceIndex = directx12_helperToSubresourceIndex(src.mip, src.base_layer + i, src.plane, src_texture_ptr->mip_count, src_texture_ptr->layer_count);
+		dst_location.PlacedFootprint.Offset = dst.offset + i * dst.slice_size;
+
+		ID3D12GraphicsCommandList6_CopyTextureRegion(
+			command_buffer_ptr->list,
+			&dst_location,
+			0,
+			0,
+			0,
+			&src_location,
+			&src_region
+		);
+	}
 
 	return OPAL_SUCCESS;
 }
@@ -5018,6 +5219,10 @@ static Opal_Result directx12_deviceCmdCopyTextureToTexture(Opal_Device this, Opa
 {
 	assert(this);
 	assert(command_buffer);
+	assert(src.plane == 0);
+	assert(src.layer_count > 0);
+	assert(dst.plane == 0);
+	assert(dst.layer_count > 0);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
 
@@ -5025,39 +5230,96 @@ static Opal_Result directx12_deviceCmdCopyTextureToTexture(Opal_Device this, Opa
 	assert(command_buffer_ptr);
 	assert(command_buffer_ptr->pass == DIRECTX12_PASS_TYPE_COPY);
 
-	DirectX12_TextureView *src_texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)src.texture_view);
-	assert(src_texture_view_ptr);
+	DirectX12_Texture *src_texture_ptr = (DirectX12_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)src.texture);
+	assert(src_texture_ptr);
+	assert(src.mip < src_texture_ptr->mip_count);
 
-	DirectX12_TextureView *dst_texture_view_ptr = (DirectX12_TextureView *)opal_poolGetElement(&device_ptr->texture_views, (Opal_PoolHandle)dst.texture_view);
-	assert(dst_texture_view_ptr);
+	DirectX12_Texture *dst_texture_ptr = (DirectX12_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)dst.texture);
+	assert(dst_texture_ptr);
+	assert(dst.mip < dst_texture_ptr->mip_count);
+	assert(src_texture_ptr->plane_count == dst_texture_ptr->plane_count);
+
+	BOOL src_volume = (src_texture_ptr->dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D);
+	BOOL dst_volume = (dst_texture_ptr->dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D);
+
+	assert(src.base_layer + src.layer_count <= src_texture_ptr->layer_count);
+	assert(src_volume || src.offset.z == 0);
+	assert(dst.base_layer + dst.layer_count <= dst_texture_ptr->layer_count);
+	assert(dst_volume || dst.offset.z == 0);
+	assert(src_volume || dst_volume || size.depth == 1);
+	assert((src_volume ? size.depth : src.layer_count) == (dst_volume ? size.depth : dst.layer_count));
 
 	D3D12_TEXTURE_COPY_LOCATION src_location = {0};
-	src_location.pResource = src_texture_view_ptr->texture;
+	src_location.pResource = src_texture_ptr->texture;
 	src_location.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-	src_location.SubresourceIndex = src_texture_view_ptr->subresource_index;
+
+	D3D12_TEXTURE_COPY_LOCATION dst_location = {0};
+	dst_location.pResource = dst_texture_ptr->texture;
+	dst_location.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+
+	UINT src_layer = src.base_layer;
+	UINT dst_layer = dst.base_layer;
+	UINT src_z = src.offset.z;
+	UINT dst_z = dst.offset.z;
 
 	D3D12_BOX src_region = {0};
 	src_region.left = src.offset.x;
 	src_region.top = src.offset.y;
-	src_region.front = src.offset.z;
 	src_region.right = src_region.left + size.width;
 	src_region.bottom = src_region.top + size.height;
-	src_region.back = src_region.front + size.depth;
 
-	D3D12_TEXTURE_COPY_LOCATION dst_location = {0};
-	dst_location.pResource = dst_texture_view_ptr->texture;
-	dst_location.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-	dst_location.SubresourceIndex = dst_texture_view_ptr->subresource_index;
+	if (src_volume && dst_volume)
+	{
+		assert(src_texture_ptr->plane_count == 1);
 
-	ID3D12GraphicsCommandList6_CopyTextureRegion(
-		command_buffer_ptr->list,
-		&dst_location,
-		dst.offset.x,
-		dst.offset.y,
-		dst.offset.z,
-		&src_location,
-		&src_region
-	);
+		src_region.front = src_z;
+		src_region.back = src_z + size.depth;
+
+		src_location.SubresourceIndex = directx12_helperToSubresourceIndex(src.mip, src_layer, 0, src_texture_ptr->mip_count, src_texture_ptr->layer_count);
+		dst_location.SubresourceIndex = directx12_helperToSubresourceIndex(dst.mip, dst_layer, 0, dst_texture_ptr->mip_count, dst_texture_ptr->layer_count);
+
+		ID3D12GraphicsCommandList6_CopyTextureRegion(
+			command_buffer_ptr->list,
+			&dst_location,
+			dst.offset.x,
+			dst.offset.y,
+			dst_z,
+			&src_location,
+			&src_region
+		);
+
+		return OPAL_SUCCESS;
+	}
+
+	UINT num_images = src_volume ? dst.layer_count : src.layer_count;
+
+	for (UINT i = 0; i < num_images; ++i)
+	{
+		src_region.front = src_z;
+		src_region.back = src_z + 1;
+
+		for (UINT plane = 0; plane < src_texture_ptr->plane_count; ++plane)
+		{
+			src_location.SubresourceIndex = directx12_helperToSubresourceIndex(src.mip, src_layer, plane, src_texture_ptr->mip_count, src_texture_ptr->layer_count);
+			dst_location.SubresourceIndex = directx12_helperToSubresourceIndex(dst.mip, dst_layer, plane, dst_texture_ptr->mip_count, dst_texture_ptr->layer_count);
+
+			ID3D12GraphicsCommandList6_CopyTextureRegion(
+				command_buffer_ptr->list,
+				&dst_location,
+				dst.offset.x,
+				dst.offset.y,
+				dst_z,
+				&src_location,
+				&src_region
+			);
+		}
+
+		src_layer += !src_volume;
+		src_z += src_volume;
+
+		dst_layer += !dst_volume;
+		dst_z += dst_volume;
+	}
 
 	return OPAL_SUCCESS;
 }
@@ -5255,6 +5517,7 @@ static Opal_DeviceTable device_vtbl =
 	directx12_deviceGetInfo,
 	directx12_deviceGetQueue,
 	directx12_deviceGetAccelerationStructurePrebuildInfo,
+	directx12_deviceGetBufferTextureLayout,
 	directx12_deviceGetSupportedSurfaceFormats,
 	directx12_deviceGetSupportedPresentModes,
 	directx12_deviceGetPreferredSurfaceFormat,

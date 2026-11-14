@@ -182,27 +182,28 @@ typedef struct DirectX12_Texture_t
 {
 	ID3D12Resource *texture;
 	DXGI_FORMAT format;
-	UINT16 depth;
-	UINT64 width;
-	UINT64 height;
+	D3D12_RESOURCE_DIMENSION dimension;
+	UINT mip_count;
+	UINT layer_count;
+	UINT plane_count;
 	UINT samples;
 	DirectX12_Allocation allocation;
 	Opal_TextureUsageFlags usage;
 	Opal_TextureFormat opal_format;
+	BOOL swapchain_texture;
 } DirectX12_Texture;
 
 typedef struct DirectX12_TextureView_t
 {
-	ID3D12Resource *texture; // TODO: bad design, better to store Opal_Texture handle
-	DXGI_FORMAT format;
-	UINT subresource_index;
-	UINT num_subresources;
+	ID3D12Resource *texture;
 	D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc;
 	D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
 	D3D12_RENDER_TARGET_VIEW_DESC rtv_desc;
 	D3D12_DEPTH_STENCIL_VIEW_DESC dsv_desc;
-	Opal_TextureUsageFlags usage;
+	UINT layer_count;
+	UINT plane_count;
 	Opal_TextureFormat opal_format;
+	BOOL swapchain_texture;
 } DirectX12_TextureView;
 
 typedef struct DirectX12_Sampler_t
@@ -334,6 +335,7 @@ typedef struct DirectX12_Surface_t
 typedef struct DirectX12_Swapchain_t
 {
 	IDXGISwapChain3 *swapchain;
+	Opal_Texture *textures;
 	Opal_TextureView *texture_views;
 	UINT present_flags;
 	uint32_t current_index;
@@ -391,7 +393,9 @@ DXGI_FORMAT directx12_helperToDXGIVertexFormat(Opal_VertexFormat format);
 DXGI_FORMAT directx12_helperToDXGITextureFormat(Opal_TextureFormat format);
 DXGI_FORMAT directx12_helperToDXGIIndexFormat(Opal_IndexFormat format);
 DXGI_FORMAT directx12_helperToDepthTypelessFormat(DXGI_FORMAT format);
-DXGI_FORMAT directx12_helperToDepthShaderResourceFormat(DXGI_FORMAT format);
+DXGI_FORMAT directx12_helperToShaderResourceFormat(DXGI_FORMAT format, uint32_t plane);
+DXGI_FORMAT directx12_helperToFootprintFormat(DXGI_FORMAT format, uint32_t plane);
+UINT directx12_helperToSubresourceIndex(UINT mip, UINT layer, UINT plane, UINT mip_count, UINT layer_count);
 DXGI_USAGE directx12_helperToDXGIUsage(Opal_TextureUsageFlags usage);
 DXGI_COLOR_SPACE_TYPE directx12_helperToDXGIColorSpace(Opal_ColorSpace color_space);
 

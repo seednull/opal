@@ -347,6 +347,19 @@ WGPUTextureAspect webgpu_helperToTextureAspect(Opal_TextureFormat format)
 	return WGPUTextureAspect_Undefined;
 }
 
+WGPUTextureAspect webgpu_helperToTexturePlaneAspect(Opal_TextureFormat format, uint32_t base_plane, uint32_t plane_count)
+{
+	uint32_t format_plane_count = opal_formatGetPlaneCount(format);
+	assert(plane_count > 0);
+	assert(base_plane + plane_count <= format_plane_count);
+
+	if (plane_count == format_plane_count)
+		return webgpu_helperToTextureAspect(format);
+
+	assert(plane_count == 1);
+	return (base_plane == OPAL_TEXTURE_PLANE_STENCIL) ? WGPUTextureAspect_StencilOnly : WGPUTextureAspect_DepthOnly;
+}
+
 WGPUAddressMode webgpu_helperToAddressMode(Opal_SamplerAddressMode mode)
 {
 	static WGPUAddressMode wgpu_address_modes[] =

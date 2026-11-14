@@ -33,7 +33,6 @@ static uint32_t vulkan_memory_not_preferred_flags[] =
 
 /*
  */
-static Opal_Result vulkan_deviceDestroyTextureView(Opal_Device this, Opal_TextureView texture_view);
 static Opal_Result vulkan_deviceDestroySwapchain(Opal_Device this, Opal_Swapchain swapchain);
 static Opal_Result vulkan_deviceMapBuffer(Opal_Device this, Opal_Buffer buffer, void **ptr);
 static Opal_Result vulkan_deviceUnmapBuffer(Opal_Device this, Opal_Buffer buffer);
@@ -213,6 +212,9 @@ static Opal_Result vulkan_buildSwapchain(Vulkan_Device *device_ptr, const Opal_S
 	VkSemaphore *vulkan_present_semaphores = (VkSemaphore *)malloc(sizeof(VkSemaphore) * num_images);
 	memset(vulkan_present_semaphores, 0, sizeof(VkSemaphore) * num_images);
 
+	Opal_Texture *textures = (Opal_Texture *)malloc(sizeof(Opal_Texture) * num_images);
+	memset(textures, OPAL_NULL_HANDLE, sizeof(Opal_Texture) * num_images);
+
 	Opal_TextureView *texture_views = (Opal_TextureView *)malloc(sizeof(Opal_TextureView) * num_images);
 	memset(texture_views, OPAL_NULL_HANDLE, sizeof(Opal_TextureView) * num_images);
 
@@ -262,20 +264,29 @@ static Opal_Result vulkan_buildSwapchain(Vulkan_Device *device_ptr, const Opal_S
 
 		Vulkan_ImageView result = {0};
 		result.image_view = vulkan_image_view;
-		result.image = vulkan_images[i];
 		result.width = extent.width;
 		result.height = extent.height;
-		result.depth = 1;
-		result.base_mip = 0;
-		result.num_mips = 1;
-		result.base_layer = 0;
-		result.num_layers = 1;
+		result.layer_count = 1;
 		result.aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT;
-		result.usage = desc->usage;
 		result.format = desc->format.texture_format;
 		result.swapchain_image = VK_TRUE;
 
 		texture_views[i] = (Opal_TextureView)opal_poolAddElement(&device_ptr->image_views, &result);
+
+		Vulkan_Image texture_result = {0};
+		texture_result.image = vulkan_images[i];
+		texture_result.width = extent.width;
+		texture_result.height = extent.height;
+		texture_result.depth = 1;
+		texture_result.mip_count = 1;
+		texture_result.layer_count = 1;
+		texture_result.type = VK_IMAGE_TYPE_2D;
+		texture_result.aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT;
+		texture_result.usage = desc->usage;
+		texture_result.format = desc->format.texture_format;
+		texture_result.swapchain_image = VK_TRUE;
+
+		textures[i] = (Opal_Texture)opal_poolAddElement(&device_ptr->images, &texture_result);
 	}
 
 	if (success != VK_TRUE)
@@ -286,11 +297,21 @@ static Opal_Result vulkan_buildSwapchain(Vulkan_Device *device_ptr, const Opal_S
 			device_ptr->vk.vkDestroySemaphore(vulkan_device, vulkan_present_semaphores[i], NULL);
 
 			if (texture_views[i] != OPAL_NULL_HANDLE)
-				vulkan_deviceDestroyTextureView((Opal_Device)device_ptr, texture_views[i]);
+			{
+				Vulkan_ImageView *image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)texture_views[i]);
+				assert(image_view_ptr);
+
+				device_ptr->vk.vkDestroyImageView(vulkan_device, image_view_ptr->image_view, NULL);
+				opal_poolRemoveElement(&device_ptr->image_views, (Opal_PoolHandle)texture_views[i]);
+			}
+
+			if (textures[i] != OPAL_NULL_HANDLE)
+				opal_poolRemoveElement(&device_ptr->images, (Opal_PoolHandle)textures[i]);
 		}
 
 		free(vulkan_acquire_semaphores);
 		free(vulkan_present_semaphores);
+		free(textures);
 		free(texture_views);
 
 		device_ptr->vk.vkDestroySwapchainKHR(vulkan_device, vulkan_swapchain, NULL);
@@ -300,6 +321,7 @@ static Opal_Result vulkan_buildSwapchain(Vulkan_Device *device_ptr, const Opal_S
 	Vulkan_Swapchain result = {0};
 	result.swapchain = vulkan_swapchain;
 	result.present_queue = desc->queue;
+	result.textures = textures;
 	result.texture_views = texture_views;
 	result.acquire_semaphores = vulkan_acquire_semaphores;
 	result.present_semaphores = vulkan_present_semaphores;
@@ -461,11 +483,11 @@ static void vulkan_cmdPipelineBarrier(Vulkan_Device *device_ptr, Vulkan_CommandB
 		{
 			const Opal_TextureTransitionDesc *opal_transition = &opal_barrier->texture_transitions[j];
 
-			Vulkan_ImageView *image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)opal_transition->texture_view);
-			assert(image_view_ptr);
+			Vulkan_Image *image_ptr = (Vulkan_Image *)opal_poolGetElement(&device_ptr->images, (Opal_PoolHandle)opal_transition->texture);
+			assert(image_ptr);
 
-			wait_stages |= vulkan_helperToImageWaitStages(opal_transition->state_before, image_view_ptr->format, image_view_ptr->swapchain_image);
-			block_stages |= vulkan_helperToImageBlockStages(opal_transition->state_after, image_view_ptr->format);
+			wait_stages |= vulkan_helperToImageWaitStages(opal_transition->state_before, image_ptr->format, image_ptr->swapchain_image);
+			block_stages |= vulkan_helperToImageBlockStages(opal_transition->state_after, image_ptr->format);
 		}
 
 		wait_stages &= device_ptr->supported_pipeline_stages;
@@ -519,24 +541,28 @@ static void vulkan_cmdPipelineBarrier(Vulkan_Device *device_ptr, Vulkan_CommandB
 				const Opal_TextureTransitionDesc *opal_transition = &opal_barrier->texture_transitions[j];
 				VkImageMemoryBarrier *vulkan_barrier = &texture_barriers[j];
 
-				Vulkan_ImageView *image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)opal_transition->texture_view);
-				assert(image_view_ptr);
+				Vulkan_Image *image_ptr = (Vulkan_Image *)opal_poolGetElement(&device_ptr->images, (Opal_PoolHandle)opal_transition->texture);
+				assert(image_ptr);
+				assert(opal_transition->mip_count > 0);
+				assert(opal_transition->layer_count > 0);
+				assert(opal_transition->base_mip + opal_transition->mip_count <= image_ptr->mip_count);
+				assert(opal_transition->base_layer + opal_transition->layer_count <= image_ptr->layer_count);
 
 				vulkan_barrier->sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
 
-				vulkan_barrier->srcAccessMask = vulkan_helperToImageWaitAccessMask(image_view_ptr->usage, opal_transition->state_before, image_view_ptr->format, wait_stages);
-				vulkan_barrier->dstAccessMask = vulkan_helperToImageBlockAccessMask(image_view_ptr->usage, opal_transition->state_after, image_view_ptr->format, block_stages);
+				vulkan_barrier->srcAccessMask = vulkan_helperToImageWaitAccessMask(image_ptr->usage, opal_transition->state_before, image_ptr->format, wait_stages);
+				vulkan_barrier->dstAccessMask = vulkan_helperToImageBlockAccessMask(image_ptr->usage, opal_transition->state_after, image_ptr->format, block_stages);
 
-				vulkan_barrier->oldLayout = vulkan_helperToImageLayout(image_view_ptr->usage, opal_transition->state_before, image_view_ptr->format);
-				vulkan_barrier->newLayout = vulkan_helperToImageLayout(image_view_ptr->usage, opal_transition->state_after, image_view_ptr->format);
+				vulkan_barrier->oldLayout = vulkan_helperToImageLayout(image_ptr->usage, opal_transition->state_before, image_ptr->format);
+				vulkan_barrier->newLayout = vulkan_helperToImageLayout(image_ptr->usage, opal_transition->state_after, image_ptr->format);
 				vulkan_barrier->srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 				vulkan_barrier->dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				vulkan_barrier->image = image_view_ptr->image;
-				vulkan_barrier->subresourceRange.aspectMask = image_view_ptr->aspect_mask;
-				vulkan_barrier->subresourceRange.baseMipLevel = image_view_ptr->base_mip;
-				vulkan_barrier->subresourceRange.levelCount = image_view_ptr->num_mips;
-				vulkan_barrier->subresourceRange.baseArrayLayer = image_view_ptr->base_layer;
-				vulkan_barrier->subresourceRange.layerCount = image_view_ptr->num_layers;
+				vulkan_barrier->image = image_ptr->image;
+				vulkan_barrier->subresourceRange.aspectMask = image_ptr->aspect_mask;
+				vulkan_barrier->subresourceRange.baseMipLevel = opal_transition->base_mip;
+				vulkan_barrier->subresourceRange.levelCount = opal_transition->mip_count;
+				vulkan_barrier->subresourceRange.baseArrayLayer = opal_transition->base_layer;
+				vulkan_barrier->subresourceRange.layerCount = opal_transition->layer_count;
 			}
 		}
 
@@ -629,8 +655,8 @@ static void vulkan_cmdStageBarrier(Vulkan_Device *device_ptr, Vulkan_CommandBuff
 		{
 			VkImageMemoryBarrier *vulkan_barrier = &texture_barriers[i];
 
-			Vulkan_ImageView *image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)barriers->textures[i]);
-			assert(image_view_ptr);
+			Vulkan_Image *image_ptr = (Vulkan_Image *)opal_poolGetElement(&device_ptr->images, (Opal_PoolHandle)barriers->textures[i]);
+			assert(image_ptr);
 
 			vulkan_barrier->sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
 			vulkan_barrier->srcAccessMask = src_access;
@@ -639,12 +665,12 @@ static void vulkan_cmdStageBarrier(Vulkan_Device *device_ptr, Vulkan_CommandBuff
 			vulkan_barrier->dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 			vulkan_barrier->oldLayout = VK_IMAGE_LAYOUT_GENERAL;
 			vulkan_barrier->newLayout = VK_IMAGE_LAYOUT_GENERAL;
-			vulkan_barrier->image = image_view_ptr->image;
-			vulkan_barrier->subresourceRange.aspectMask = image_view_ptr->aspect_mask;
-			vulkan_barrier->subresourceRange.baseMipLevel = image_view_ptr->base_mip;
-			vulkan_barrier->subresourceRange.levelCount = image_view_ptr->num_mips;
-			vulkan_barrier->subresourceRange.baseArrayLayer = image_view_ptr->base_layer;
-			vulkan_barrier->subresourceRange.layerCount = image_view_ptr->num_layers;
+			vulkan_barrier->image = image_ptr->image;
+			vulkan_barrier->subresourceRange.aspectMask = image_ptr->aspect_mask;
+			vulkan_barrier->subresourceRange.baseMipLevel = 0;
+			vulkan_barrier->subresourceRange.levelCount = VK_REMAINING_MIP_LEVELS;
+			vulkan_barrier->subresourceRange.baseArrayLayer = 0;
+			vulkan_barrier->subresourceRange.layerCount = VK_REMAINING_ARRAY_LAYERS;
 		}
 	}
 
@@ -975,10 +1001,18 @@ static void vulkan_destroySwapchain(Vulkan_Device *device_ptr, Vulkan_Swapchain 
 	{
 		device_ptr->vk.vkDestroySemaphore(device_ptr->device, swapchain_ptr->acquire_semaphores[i], NULL);
 		device_ptr->vk.vkDestroySemaphore(device_ptr->device, swapchain_ptr->present_semaphores[i], NULL);
+
+		Vulkan_ImageView *image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)swapchain_ptr->texture_views[i]);
+		assert(image_view_ptr);
+
+		vulkan_destroyTextureView(device_ptr, image_view_ptr);
+		opal_poolRemoveElement(&device_ptr->image_views, (Opal_PoolHandle)swapchain_ptr->texture_views[i]);
+		opal_poolRemoveElement(&device_ptr->images, (Opal_PoolHandle)swapchain_ptr->textures[i]);
 	}
 
 	free(swapchain_ptr->acquire_semaphores);
 	free(swapchain_ptr->present_semaphores);
+	free(swapchain_ptr->textures);
 	free(swapchain_ptr->texture_views);
 
 	device_ptr->vk.vkDestroySwapchainKHR(device_ptr->device, swapchain_ptr->swapchain, NULL);
@@ -1112,6 +1146,37 @@ static Opal_Result vulkan_deviceGetAccelerationStructurePrebuildInfo(Opal_Device
 	info->acceleration_structure_size = size_info.accelerationStructureSize;
 	info->build_scratch_size = size_info.buildScratchSize;
 	info->update_scratch_size = size_info.updateScratchSize;
+
+	return OPAL_SUCCESS;
+}
+
+static Opal_Result vulkan_deviceGetBufferTextureLayout(Opal_Device this, Opal_TextureFormat format, uint32_t plane, Opal_Extent3D size, uint32_t layer_count, Opal_BufferTextureLayout *layout)
+{
+	assert(this);
+	assert(layout);
+	assert(size.width > 0);
+	assert(size.height > 0);
+	assert(size.depth > 0);
+	assert(layer_count > 0);
+	assert(size.depth == 1 || layer_count == 1);
+
+	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+
+	Opal_FormatBlock block = opal_formatGetBlock(opal_formatToPlaneCopyFormat(format, plane));
+	if (block.size == 0)
+		return OPAL_TEXTURE_FORMAT_NOT_SUPPORTED;
+
+	uint32_t row_alignment = max(block.size, (uint32_t)device_ptr->optimal_buffer_copy_row_pitch_alignment);
+	uint32_t offset_alignment = max(max(block.size, 4), (uint32_t)device_ptr->optimal_buffer_copy_offset_alignment);
+
+	uint32_t num_columns = (size.width + block.width - 1) / block.width;
+	uint32_t num_rows = (size.height + block.height - 1) / block.height;
+
+	layout->offset_alignment = offset_alignment;
+	layout->row_size = alignUp(num_columns * block.size, row_alignment);
+	layout->num_rows = num_rows;
+	layout->slice_size = (uint64_t)layout->row_size * num_rows;
+	layout->size = layout->slice_size * size.depth * layer_count;
 
 	return OPAL_SUCCESS;
 }
@@ -1464,6 +1529,7 @@ static Opal_Result vulkan_deviceCreateTexture(Opal_Device this, const Opal_Textu
 	assert(this);
 	assert(desc);
 	assert(texture);
+	assert(desc->type != OPAL_TEXTURE_TYPE_3D || desc->layer_count == 1);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
 	VkDevice vulkan_device = device_ptr->device;
@@ -1558,13 +1624,17 @@ static Opal_Result vulkan_deviceCreateTexture(Opal_Device this, const Opal_Textu
 	result.width = desc->width;
 	result.height = desc->height;
 	result.depth = desc->depth;
+	result.mip_count = image_info.mipLevels;
+	result.layer_count = image_info.arrayLayers;
 #if OPAL_HAS_VMA
 	result.vma_allocation = vma_allocation;
 #endif
 	result.allocation = allocation;
+	result.type = image_info.imageType;
 	result.aspect_mask = vulkan_helperToImageAspectMask(desc->format);
 	result.usage = desc->usage;
 	result.format = desc->format;
+	result.swapchain_image = VK_FALSE;
 
 	*texture = (Opal_Texture)opal_poolAddElement(&device_ptr->images, &result);
 	return OPAL_SUCCESS;
@@ -1581,6 +1651,7 @@ static Opal_Result vulkan_deviceCreateTextureView(Opal_Device this, const Opal_T
 
 	Vulkan_Image *image_ptr = (Vulkan_Image *)opal_poolGetElement(&device_ptr->images, (Opal_PoolHandle)desc->texture);
 	assert(image_ptr);
+	assert(image_ptr->swapchain_image == VK_FALSE);
 
 	VkImageView vulkan_image_view = VK_NULL_HANDLE;
 
@@ -1593,7 +1664,7 @@ static Opal_Result vulkan_deviceCreateTextureView(Opal_Device this, const Opal_T
 	image_view_info.components.g = VK_COMPONENT_SWIZZLE_G;
 	image_view_info.components.b = VK_COMPONENT_SWIZZLE_B;
 	image_view_info.components.a = VK_COMPONENT_SWIZZLE_A;
-	image_view_info.subresourceRange.aspectMask = vulkan_helperToImageAspectMask(image_ptr->format);
+	image_view_info.subresourceRange.aspectMask = vulkan_helperToImagePlaneAspectMask(image_ptr->format, desc->base_plane, desc->plane_count);
 	image_view_info.subresourceRange.baseArrayLayer = desc->base_layer;
 	image_view_info.subresourceRange.layerCount = desc->layer_count;
 	image_view_info.subresourceRange.baseMipLevel = desc->base_mip;
@@ -1605,19 +1676,10 @@ static Opal_Result vulkan_deviceCreateTextureView(Opal_Device this, const Opal_T
 
 	Vulkan_ImageView result = {0};
 	result.image_view = vulkan_image_view;
-	result.image = image_ptr->image;
-
-	// FIXME: base_mip should log2 sizes
-	result.width = image_ptr->width;
-	result.height = image_ptr->height;
-	result.depth = image_ptr->depth;
-
-	result.base_mip = desc->base_mip;
-	result.num_mips = desc->mip_count;
-	result.base_layer = desc->base_layer;
-	result.num_layers = desc->layer_count;
+	result.width = max(image_ptr->width >> desc->base_mip, 1);
+	result.height = max(image_ptr->height >> desc->base_mip, 1);
+	result.layer_count = desc->layer_count;
 	result.aspect_mask = image_view_info.subresourceRange.aspectMask;
-	result.usage = image_ptr->usage;
 	result.format = image_ptr->format;
 	result.swapchain_image = VK_FALSE;
 
@@ -2940,6 +3002,7 @@ static Opal_Result vulkan_deviceDestroyTexture(Opal_Device this, Opal_Texture te
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
 	Vulkan_Image *image_ptr = (Vulkan_Image *)opal_poolGetElement(&device_ptr->images, handle);
 	assert(image_ptr);
+	assert(image_ptr->swapchain_image == VK_FALSE);
 
 	opal_poolRemoveElement(&device_ptr->images, handle);
 
@@ -2958,6 +3021,7 @@ static Opal_Result vulkan_deviceDestroyTextureView(Opal_Device this, Opal_Textur
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
 	Vulkan_ImageView *image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, handle);
 	assert(image_view_ptr);
+	assert(image_view_ptr->swapchain_image == VK_FALSE);
 
 	opal_poolRemoveElement(&device_ptr->image_views, handle);
 
@@ -3198,9 +3262,6 @@ static Opal_Result vulkan_deviceDestroySwapchain(Opal_Device this, Opal_Swapchai
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
 	Vulkan_Swapchain *swapchain_ptr = (Vulkan_Swapchain *)opal_poolGetElement(&device_ptr->swapchains, handle);
 	assert(swapchain_ptr);
-
-	for (uint32_t i = 0; i < swapchain_ptr->num_images; ++i)
-		vulkan_deviceDestroyTextureView(this, swapchain_ptr->texture_views[i]);
 
 	opal_poolRemoveElement(&device_ptr->swapchains, handle);
 
@@ -3935,6 +3996,7 @@ static Opal_Result vulkan_deviceUpdateDescriptorSet(Opal_Device this, Opal_Descr
 
 				Vulkan_ImageView *image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)data);
 				assert(image_view_ptr);
+				assert(popcnt(image_view_ptr->aspect_mask) == 1);
 
 				image_info.imageView = image_view_ptr->image_view;
 				image_info.sampler = NULL;
@@ -3951,6 +4013,7 @@ static Opal_Result vulkan_deviceUpdateDescriptorSet(Opal_Device this, Opal_Descr
 
 				Vulkan_ImageView *image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)data);
 				assert(image_view_ptr);
+				assert(popcnt(image_view_ptr->aspect_mask) == 1);
 
 				image_info.imageView = image_view_ptr->image_view;
 				image_info.sampler = NULL;
@@ -4286,10 +4349,11 @@ static Opal_Result vulkan_deviceSubmit(Opal_Device this, Opal_Queue queue, const
 	return OPAL_SUCCESS;
 }
 
-static Opal_Result vulkan_deviceAcquire(Opal_Device this, Opal_Swapchain swapchain, Opal_TextureView *texture_view)
+static Opal_Result vulkan_deviceAcquire(Opal_Device this, Opal_Swapchain swapchain, Opal_Texture *texture, Opal_TextureView *texture_view)
 {
 	assert(this);
  	assert(swapchain);
+	assert(texture);
 	assert(texture_view);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
@@ -4315,6 +4379,7 @@ static Opal_Result vulkan_deviceAcquire(Opal_Device this, Opal_Swapchain swapcha
 		return OPAL_VULKAN_ERROR;
 
 	assert(swapchain_ptr->current_image < swapchain_ptr->num_images);
+	*texture = swapchain_ptr->textures[swapchain_ptr->current_image];
 	*texture_view = swapchain_ptr->texture_views[swapchain_ptr->current_image];
 
 	swapchain_ptr->current_semaphore = semaphore_index;
@@ -4417,8 +4482,10 @@ static Opal_Result vulkan_deviceCmdBeginGraphicsPass(Opal_Device this, Opal_Comm
 
 			Vulkan_ImageView *image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)opal_attachment->texture_view);
 			assert(image_view_ptr);
+			assert(image_view_ptr->layer_count == 1);
 
 			Vulkan_ImageView *resolve_image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)opal_attachment->resolve_texture_view);
+			assert(resolve_image_view_ptr == NULL || resolve_image_view_ptr->layer_count == 1);
 
 			width = max(width, image_view_ptr->width);
 			height = max(height, image_view_ptr->height);
@@ -4453,6 +4520,7 @@ static Opal_Result vulkan_deviceCmdBeginGraphicsPass(Opal_Device this, Opal_Comm
 		vulkan_depth_stencil_attachment->sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 		Vulkan_ImageView *image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)opal_attachment->texture_view);
 		assert(image_view_ptr);
+		assert(image_view_ptr->layer_count == 1);
 
 		width = max(width, image_view_ptr->width);
 		height = max(height, image_view_ptr->height);
@@ -5095,6 +5163,9 @@ static Opal_Result vulkan_deviceCmdCopyBufferToTexture(Opal_Device this, Opal_Co
 {
 	assert(this);
 	assert(command_buffer);
+	assert(src.slice_size >= (uint64_t)src.row_size * src.num_rows);
+	assert(src.slice_size % src.row_size == 0);
+	assert(dst.layer_count > 0);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
 
@@ -5105,15 +5176,18 @@ static Opal_Result vulkan_deviceCmdCopyBufferToTexture(Opal_Device this, Opal_Co
 	Vulkan_Buffer *src_buffer_ptr = (Vulkan_Buffer *)opal_poolGetElement(&device_ptr->buffers, (Opal_PoolHandle)src.buffer);
 	assert(src_buffer_ptr);
 
-	Vulkan_ImageView *dst_image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)dst.texture_view);
-	assert(dst_image_view_ptr);
+	Vulkan_Image *dst_image_ptr = (Vulkan_Image *)opal_poolGetElement(&device_ptr->images, (Opal_PoolHandle)dst.texture);
+	assert(dst_image_ptr);
+	assert(dst.mip < dst_image_ptr->mip_count);
+	assert(dst.base_layer + dst.layer_count <= dst_image_ptr->layer_count);
+	assert(dst_image_ptr->type == VK_IMAGE_TYPE_3D || (dst.offset.z == 0 && size.depth == 1));
 
-	Vulkan_FormatBlock block = vulkan_helperGetFormatBlock(dst_image_view_ptr->format);
+	Opal_FormatBlock block = opal_formatGetBlock(opal_formatToPlaneCopyFormat(dst_image_ptr->format, dst.plane));
 	assert(block.size > 0);
 
 	VkBufferImageCopy copy_region = {0};
 	copy_region.bufferRowLength = src.row_size / block.size * block.width;
-	copy_region.bufferImageHeight = src.num_rows * block.height;
+	copy_region.bufferImageHeight = (uint32_t)(src.slice_size / src.row_size) * block.height;
 	copy_region.bufferOffset = src.offset;
 	copy_region.imageExtent.width = size.width;
 	copy_region.imageExtent.height = size.height;
@@ -5121,12 +5195,12 @@ static Opal_Result vulkan_deviceCmdCopyBufferToTexture(Opal_Device this, Opal_Co
 	copy_region.imageOffset.x = dst.offset.x;
 	copy_region.imageOffset.y = dst.offset.y;
 	copy_region.imageOffset.z = dst.offset.z;
-	copy_region.imageSubresource.aspectMask = dst_image_view_ptr->aspect_mask;
-	copy_region.imageSubresource.mipLevel = dst_image_view_ptr->base_mip;
-	copy_region.imageSubresource.baseArrayLayer = dst_image_view_ptr->base_layer;
-	copy_region.imageSubresource.layerCount = dst_image_view_ptr->num_layers;
+	copy_region.imageSubresource.aspectMask = vulkan_helperToImagePlaneAspectMask(dst_image_ptr->format, dst.plane, 1);
+	copy_region.imageSubresource.mipLevel = dst.mip;
+	copy_region.imageSubresource.baseArrayLayer = dst.base_layer;
+	copy_region.imageSubresource.layerCount = dst.layer_count;
 
-	device_ptr->vk.vkCmdCopyBufferToImage(command_buffer_ptr->command_buffer, src_buffer_ptr->buffer, dst_image_view_ptr->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy_region);
+	device_ptr->vk.vkCmdCopyBufferToImage(command_buffer_ptr->command_buffer, src_buffer_ptr->buffer, dst_image_ptr->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy_region);
 
 	return OPAL_SUCCESS;
 }
@@ -5135,6 +5209,9 @@ static Opal_Result vulkan_deviceCmdCopyTextureToBuffer(Opal_Device this, Opal_Co
 {
 	assert(this);
 	assert(command_buffer);
+	assert(src.layer_count > 0);
+	assert(dst.slice_size >= (uint64_t)dst.row_size * dst.num_rows);
+	assert(dst.slice_size % dst.row_size == 0);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
 
@@ -5142,18 +5219,21 @@ static Opal_Result vulkan_deviceCmdCopyTextureToBuffer(Opal_Device this, Opal_Co
 	assert(command_buffer_ptr);
 	assert(command_buffer_ptr->pass == VULKAN_PASS_TYPE_COPY);
 
-	Vulkan_ImageView *src_image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)src.texture_view);
-	assert(src_image_view_ptr);
+	Vulkan_Image *src_image_ptr = (Vulkan_Image *)opal_poolGetElement(&device_ptr->images, (Opal_PoolHandle)src.texture);
+	assert(src_image_ptr);
+	assert(src.mip < src_image_ptr->mip_count);
+	assert(src.base_layer + src.layer_count <= src_image_ptr->layer_count);
+	assert(src_image_ptr->type == VK_IMAGE_TYPE_3D || (src.offset.z == 0 && size.depth == 1));
 
 	Vulkan_Buffer *dst_buffer_ptr = (Vulkan_Buffer *)opal_poolGetElement(&device_ptr->buffers, (Opal_PoolHandle)dst.buffer);
 	assert(dst_buffer_ptr);
 
-	Vulkan_FormatBlock block = vulkan_helperGetFormatBlock(src_image_view_ptr->format);
+	Opal_FormatBlock block = opal_formatGetBlock(opal_formatToPlaneCopyFormat(src_image_ptr->format, src.plane));
 	assert(block.size > 0);
 
 	VkBufferImageCopy copy_region = {0};
 	copy_region.bufferRowLength = dst.row_size / block.size * block.width;
-	copy_region.bufferImageHeight = dst.num_rows * block.height;
+	copy_region.bufferImageHeight = (uint32_t)(dst.slice_size / dst.row_size) * block.height;
 	copy_region.bufferOffset = dst.offset;
 	copy_region.imageExtent.width = size.width;
 	copy_region.imageExtent.height = size.height;
@@ -5161,12 +5241,12 @@ static Opal_Result vulkan_deviceCmdCopyTextureToBuffer(Opal_Device this, Opal_Co
 	copy_region.imageOffset.x = src.offset.x;
 	copy_region.imageOffset.y = src.offset.y;
 	copy_region.imageOffset.z = src.offset.z;
-	copy_region.imageSubresource.aspectMask = src_image_view_ptr->aspect_mask;
-	copy_region.imageSubresource.mipLevel = src_image_view_ptr->base_mip;
-	copy_region.imageSubresource.baseArrayLayer = src_image_view_ptr->base_layer;
-	copy_region.imageSubresource.layerCount = src_image_view_ptr->num_layers;
+	copy_region.imageSubresource.aspectMask = vulkan_helperToImagePlaneAspectMask(src_image_ptr->format, src.plane, 1);
+	copy_region.imageSubresource.mipLevel = src.mip;
+	copy_region.imageSubresource.baseArrayLayer = src.base_layer;
+	copy_region.imageSubresource.layerCount = src.layer_count;
 
-	device_ptr->vk.vkCmdCopyImageToBuffer(command_buffer_ptr->command_buffer, src_image_view_ptr->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst_buffer_ptr->buffer, 1, &copy_region);
+	device_ptr->vk.vkCmdCopyImageToBuffer(command_buffer_ptr->command_buffer, src_image_ptr->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst_buffer_ptr->buffer, 1, &copy_region);
 
 	return OPAL_SUCCESS;
 }
@@ -5175,6 +5255,10 @@ static Opal_Result vulkan_deviceCmdCopyTextureToTexture(Opal_Device this, Opal_C
 {
 	assert(this);
 	assert(command_buffer);
+	assert(src.plane == 0);
+	assert(src.layer_count > 0);
+	assert(dst.plane == 0);
+	assert(dst.layer_count > 0);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
 
@@ -5182,11 +5266,21 @@ static Opal_Result vulkan_deviceCmdCopyTextureToTexture(Opal_Device this, Opal_C
 	assert(command_buffer_ptr);
 	assert(command_buffer_ptr->pass == VULKAN_PASS_TYPE_COPY);
 
-	Vulkan_ImageView *src_image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)src.texture_view);
-	assert(src_image_view_ptr);
+	Vulkan_Image *src_image_ptr = (Vulkan_Image *)opal_poolGetElement(&device_ptr->images, (Opal_PoolHandle)src.texture);
+	assert(src_image_ptr);
+	assert(src.mip < src_image_ptr->mip_count);
+	assert(src.base_layer + src.layer_count <= src_image_ptr->layer_count);
+	assert(src_image_ptr->type == VK_IMAGE_TYPE_3D || src.offset.z == 0);
 
-	Vulkan_ImageView *dst_image_view_ptr = (Vulkan_ImageView *)opal_poolGetElement(&device_ptr->image_views, (Opal_PoolHandle)dst.texture_view);
-	assert(dst_image_view_ptr);
+	Vulkan_Image *dst_image_ptr = (Vulkan_Image *)opal_poolGetElement(&device_ptr->images, (Opal_PoolHandle)dst.texture);
+	assert(dst_image_ptr);
+	assert(dst.mip < dst_image_ptr->mip_count);
+	assert(dst.base_layer + dst.layer_count <= dst_image_ptr->layer_count);
+	assert(dst_image_ptr->type == VK_IMAGE_TYPE_3D || dst.offset.z == 0);
+
+	assert(src_image_ptr->aspect_mask == dst_image_ptr->aspect_mask);
+	assert(src_image_ptr->type == VK_IMAGE_TYPE_3D || dst_image_ptr->type == VK_IMAGE_TYPE_3D || size.depth == 1);
+	assert(((src_image_ptr->type == VK_IMAGE_TYPE_3D) ? size.depth : src.layer_count) == ((dst_image_ptr->type == VK_IMAGE_TYPE_3D) ? size.depth : dst.layer_count));
 
 	VkImageCopy copy_region = {0};
 	copy_region.extent.width = size.width;
@@ -5197,21 +5291,21 @@ static Opal_Result vulkan_deviceCmdCopyTextureToTexture(Opal_Device this, Opal_C
 	copy_region.srcOffset.y = src.offset.y;
 	copy_region.srcOffset.z = src.offset.z;
 
-	copy_region.srcSubresource.aspectMask = src_image_view_ptr->aspect_mask;
-	copy_region.srcSubresource.mipLevel = src_image_view_ptr->base_mip;
-	copy_region.srcSubresource.baseArrayLayer = src_image_view_ptr->base_layer;
-	copy_region.srcSubresource.layerCount = src_image_view_ptr->num_layers;
+	copy_region.srcSubresource.aspectMask = src_image_ptr->aspect_mask;
+	copy_region.srcSubresource.mipLevel = src.mip;
+	copy_region.srcSubresource.baseArrayLayer = src.base_layer;
+	copy_region.srcSubresource.layerCount = src.layer_count;
 
 	copy_region.dstOffset.x = dst.offset.x;
 	copy_region.dstOffset.y = dst.offset.y;
 	copy_region.dstOffset.z = dst.offset.z;
 
-	copy_region.dstSubresource.aspectMask = dst_image_view_ptr->aspect_mask;
-	copy_region.dstSubresource.mipLevel = dst_image_view_ptr->base_mip;
-	copy_region.dstSubresource.baseArrayLayer = dst_image_view_ptr->base_layer;
-	copy_region.dstSubresource.layerCount = dst_image_view_ptr->num_layers;
+	copy_region.dstSubresource.aspectMask = dst_image_ptr->aspect_mask;
+	copy_region.dstSubresource.mipLevel = dst.mip;
+	copy_region.dstSubresource.baseArrayLayer = dst.base_layer;
+	copy_region.dstSubresource.layerCount = dst.layer_count;
 
-	device_ptr->vk.vkCmdCopyImage(command_buffer_ptr->command_buffer, src_image_view_ptr->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst_image_view_ptr->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy_region);
+	device_ptr->vk.vkCmdCopyImage(command_buffer_ptr->command_buffer, src_image_ptr->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst_image_ptr->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy_region);
 
 	return OPAL_SUCCESS;
 }
@@ -5449,6 +5543,7 @@ static Opal_DeviceTable device_vtbl =
 	vulkan_deviceGetInfo,
 	vulkan_deviceGetQueue,
 	vulkan_deviceGetAccelerationStructurePrebuildInfo,
+	vulkan_deviceGetBufferTextureLayout,
 	vulkan_deviceGetSupportedSurfaceFormats,
 	vulkan_deviceGetSupportedPresentModes,
 	vulkan_deviceGetPreferredSurfaceFormat,
@@ -5595,6 +5690,9 @@ Opal_Result vulkan_deviceInitialize(Vulkan_Device *device_ptr, Vulkan_Instance *
 	properties.pNext = &device_ptr->raytrace_properties;
 
 	vkGetPhysicalDeviceProperties2(physical_device, &properties);
+
+	device_ptr->optimal_buffer_copy_offset_alignment = properties.properties.limits.optimalBufferCopyOffsetAlignment;
+	device_ptr->optimal_buffer_copy_row_pitch_alignment = properties.properties.limits.optimalBufferCopyRowPitchAlignment;
 
 	// max descriptor size
 	size_t descriptor_sizes[] =

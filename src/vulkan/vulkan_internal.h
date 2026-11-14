@@ -97,13 +97,6 @@ typedef struct Vulkan_DeviceEnginesInfo_t
 	uint32_t queue_counts[OPAL_DEVICE_ENGINE_TYPE_ENUM_MAX];
 } Vulkan_DeviceEnginesInfo;
 
-typedef struct Vulkan_FormatBlock_t
-{
-	uint32_t size;
-	uint32_t width;
-	uint32_t height;
-} Vulkan_FormatBlock;
-
 typedef struct Vulkan_Instance_t
 {
 	Opal_InstanceTable *vtbl;
@@ -132,6 +125,8 @@ typedef struct Vulkan_Device_t
 	uint32_t max_dynamic_storage_buffers;
 	uint32_t max_dynamic_buffers;
 	size_t max_descriptor_size;
+	VkDeviceSize optimal_buffer_copy_offset_alignment;
+	VkDeviceSize optimal_buffer_copy_row_pitch_alignment;
 	VkPipelineStageFlags supported_pipeline_stages;
 	Vulkan_DeviceEnginesInfo device_engines_info;
 	Opal_Queue *queue_handles[OPAL_DEVICE_ENGINE_TYPE_ENUM_MAX];
@@ -198,28 +193,26 @@ typedef struct Vulkan_Image_t
 	uint32_t width;
 	uint32_t height;
 	uint32_t depth;
+	uint32_t mip_count;
+	uint32_t layer_count;
 #ifdef OPAL_HAS_VMA
 	VmaAllocation vma_allocation;
 #endif
 	Vulkan_Allocation allocation;
+	VkImageType type;
 	VkImageAspectFlagBits aspect_mask;
 	Opal_TextureUsageFlags usage;
 	Opal_TextureFormat format;
+	VkBool32 swapchain_image;
 } Vulkan_Image;
 
 typedef struct Vulkan_ImageView_t
 {
 	VkImageView image_view;
-	VkImage image;
 	uint32_t width;
 	uint32_t height;
-	uint32_t depth;
-	uint32_t base_mip;
-	uint32_t num_mips;
-	uint32_t base_layer;
-	uint32_t num_layers;
+	uint32_t layer_count;
 	VkImageAspectFlagBits aspect_mask;
-	Opal_TextureUsageFlags usage;
 	Opal_TextureFormat format;
 	VkBool32 swapchain_image;
 } Vulkan_ImageView;
@@ -346,6 +339,7 @@ typedef struct Vulkan_Swapchain_t
 {
 	VkSwapchainKHR swapchain;
 	Opal_Queue present_queue;
+	Opal_Texture *textures;
 	Opal_TextureView *texture_views;
 	VkSemaphore *acquire_semaphores;
 	VkSemaphore *present_semaphores;
@@ -377,7 +371,7 @@ VkIndexType vulkan_helperToIndexType(Opal_IndexFormat format);
 
 VkSampleCountFlagBits vulkan_helperToSamples(Opal_Samples samples);
 VkImageAspectFlags vulkan_helperToImageAspectMask(Opal_TextureFormat format);
-Vulkan_FormatBlock vulkan_helperGetFormatBlock(Opal_TextureFormat format);
+VkImageAspectFlags vulkan_helperToImagePlaneAspectMask(Opal_TextureFormat format, uint32_t base_plane, uint32_t plane_count);
 
 VkFilter vulkan_helperToFilter(Opal_SamplerFilterMode mode);
 VkSamplerMipmapMode vulkan_helperToSamplerMipmapMode(Opal_SamplerFilterMode mode);

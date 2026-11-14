@@ -395,104 +395,17 @@ VkSampleCountFlagBits vulkan_helperToSamples(Opal_Samples samples)
 	return vk_sample_count_bits[samples];
 }
 
-Vulkan_FormatBlock vulkan_helperGetFormatBlock(Opal_TextureFormat format)
+VkImageAspectFlags vulkan_helperToImagePlaneAspectMask(Opal_TextureFormat format, uint32_t base_plane, uint32_t plane_count)
 {
-	static Vulkan_FormatBlock format_blocks[] =
-	{
-		{0, 0, 0},
+	uint32_t format_plane_count = opal_formatGetPlaneCount(format);
+	assert(plane_count > 0);
+	assert(base_plane + plane_count <= format_plane_count);
 
-		// 8-bit formats
-		{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1},
-		{2, 1, 1}, {2, 1, 1}, {2, 1, 1}, {2, 1, 1},
-		{4, 1, 1}, {4, 1, 1}, {4, 1, 1}, {4, 1, 1},
+	if (plane_count == format_plane_count)
+		return vulkan_helperToImageAspectMask(format);
 
-		// 16-bit formats
-		{2, 1, 1}, {2, 1, 1}, {2, 1, 1},
-		{4, 1, 1}, {4, 1, 1}, {4, 1, 1},
-		{8, 1, 1}, {8, 1, 1}, {8, 1, 1},
-
-		// 32-bit formats
-		{4, 1, 1}, {4, 1, 1}, {4, 1, 1},
-		{8, 1, 1}, {8, 1, 1}, {8, 1, 1},
-		{16, 1, 1}, {16, 1, 1}, {16, 1, 1},
-
-		// special 4-channel formats
-		{4, 1, 1},
-		{4, 1, 1},
-		{4, 1, 1},
-
-		// hdr 32-bit formats
-		{4, 1, 1},
-		{4, 1, 1},
-
-		// bc formats
-		{8, 4, 4},
-		{8, 4, 4},
-		{8, 4, 4},
-		{8, 4, 4},
-		{16, 4, 4},
-		{16, 4, 4},
-		{16, 4, 4},
-		{16, 4, 4},
-		{8, 4, 4},
-		{8, 4, 4},
-		{16, 4, 4},
-		{16, 4, 4},
-		{16, 4, 4},
-		{16, 4, 4},
-		{16, 4, 4},
-		{16, 4, 4},
-
-		// etc formats
-		{8, 4, 4},
-		{8, 4, 4},
-		{8, 4, 4},
-		{8, 4, 4},
-		{16, 4, 4},
-		{16, 4, 4},
-		{8, 4, 4},
-		{8, 4, 4},
-		{16, 4, 4},
-		{16, 4, 4},
-
-		// astc formats
-		{16, 4, 4},
-		{16, 4, 4},
-		{16, 5, 4},
-		{16, 5, 4},
-		{16, 5, 5},
-		{16, 5, 5},
-		{16, 6, 5},
-		{16, 6, 5},
-		{16, 6, 6},
-		{16, 6, 6},
-		{16, 8, 5},
-		{16, 8, 5},
-		{16, 8, 6},
-		{16, 8, 6},
-		{16, 8, 8},
-		{16, 8, 8},
-		{16, 10, 5},
-		{16, 10, 5},
-		{16, 10, 6},
-		{16, 10, 6},
-		{16, 10, 8},
-		{16, 10, 8},
-		{16, 10, 10},
-		{16, 10, 10},
-		{16, 12, 10},
-		{16, 12, 10},
-		{16, 12, 12},
-		{16, 12, 12},
-
-		// depthstencil formats
-		{2, 1, 1},
-		{4, 1, 1},
-		{4, 1, 1},
-		{4, 1, 1},
-	};
-
-	return format_blocks[format];
+	assert(plane_count == 1);
+	return (base_plane == OPAL_TEXTURE_PLANE_STENCIL) ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
 }
 
 VkImageAspectFlags vulkan_helperToImageAspectMask(Opal_TextureFormat format)

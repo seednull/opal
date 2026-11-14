@@ -204,6 +204,18 @@ Opal_Result opalGetAccelerationStructurePrebuildInfo(Opal_Device device, const O
 	return ptr->vtbl->getAccelerationStructurePrebuildInfo(device, desc, info);
 }
 
+Opal_Result opalGetBufferTextureLayout(Opal_Device device, Opal_TextureFormat format, uint32_t plane, Opal_Extent3D size, uint32_t layer_count, Opal_BufferTextureLayout *layout)
+{
+	if (device == OPAL_NULL_HANDLE)
+		return OPAL_INVALID_DEVICE;
+
+	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	assert(ptr->vtbl);
+	assert(ptr->vtbl->getBufferTextureLayout);
+
+	return ptr->vtbl->getBufferTextureLayout(device, format, plane, size, layer_count, layout);
+}
+
 Opal_Result opalGetSupportedSurfaceFormats(Opal_Device device, Opal_Surface surface, uint32_t *num_formats, Opal_SurfaceFormat *formats)
 {
 	if (device == OPAL_NULL_HANDLE)
@@ -918,7 +930,7 @@ Opal_Result opalSubmit(Opal_Device device, Opal_Queue queue, const Opal_SubmitDe
 	return ptr->vtbl->submit(device, queue, desc);
 }
 
-Opal_Result opalAcquire(Opal_Device device, Opal_Swapchain swapchain, Opal_TextureView *texture_view)
+Opal_Result opalAcquire(Opal_Device device, Opal_Swapchain swapchain, Opal_Texture *texture, Opal_TextureView *texture_view)
 {
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
@@ -927,7 +939,7 @@ Opal_Result opalAcquire(Opal_Device device, Opal_Swapchain swapchain, Opal_Textu
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->acquire);
 
-	return ptr->vtbl->acquire(device, swapchain, texture_view);
+	return ptr->vtbl->acquire(device, swapchain, texture, texture_view);
 }
 
 Opal_Result opalPresent(Opal_Device device, Opal_Swapchain swapchain)

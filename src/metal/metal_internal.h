@@ -133,16 +133,20 @@ typedef struct Metal_Texture_t
 {
 	id<MTLTexture> texture;
 	MTLPixelFormat format;
+	Opal_TextureFormat opal_format;
 	Opal_Samples samples;
+	uint32_t layer_count;
 	Metal_Allocation allocation;
+	uint32_t swapchain_texture;
 } Metal_Texture;
 
 typedef struct Metal_TextureView_t
 {
 	id<MTLTexture> texture_view;
-	Opal_Texture texture;
-	NSUInteger base_mip;
-	NSUInteger base_layer;
+	uint32_t layer_count;
+	uint32_t plane_count;
+	Opal_TextureFormat opal_format;
+	uint32_t swapchain_texture;
 } Metal_TextureView;
 
 typedef struct Metal_Sampler_t
@@ -249,7 +253,9 @@ typedef struct Metal_Swapchain_t
 	Opal_Surface surface;
 	Opal_Queue queue;
 	CGColorSpaceRef colorspace;
+	Opal_TextureFormat format;
 
+	Opal_Texture current_texture;
 	Opal_TextureView current_texture_view;
 	id<CAMetalDrawable> current_drawable;
 } Metal_Swapchain;
@@ -269,8 +275,10 @@ MTLDataType metal_helperToArgumentDataType(Opal_DescriptorType type);
 MTLTextureType metal_helperToTextureType(Opal_TextureType type, Opal_Samples samples);
 MTLTextureType metal_helperToTextureViewType(Opal_TextureViewType type, Opal_Samples samples);
 MTLPixelFormat metal_helperToPixelFormat(Opal_TextureFormat format);
+MTLPixelFormat metal_helperToPlanePixelFormat(Opal_TextureFormat format, uint32_t base_plane, uint32_t plane_count);
+MTLBlitOption metal_helperToBlitOption(Opal_TextureFormat format, uint32_t plane);
 NSUInteger metal_helperToSampleCount(Opal_Samples samples);
-MTLTextureUsage metal_helperToTextureUsage(Opal_TextureUsageFlags flags);
+MTLTextureUsage metal_helperToTextureUsage(Opal_TextureFormat format, Opal_TextureUsageFlags usage);
 
 MTLSamplerAddressMode metal_helperToSamplerAddressMode(Opal_SamplerAddressMode mode);
 MTLSamplerMinMagFilter metal_helperToSamplerMinMagFilter(Opal_SamplerFilterMode mode);

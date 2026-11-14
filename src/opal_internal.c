@@ -53,6 +53,132 @@ uint32_t opal_evaluateDevice(const Opal_DeviceInfo *info, Opal_DeviceHint hint)
 	return score;
 }
 
+Opal_FormatBlock opal_formatGetBlock(Opal_TextureFormat format)
+{
+	static Opal_FormatBlock format_blocks[] =
+	{
+		{0, 0, 0},
+
+		// 8-bit formats
+		{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1},
+		{2, 1, 1}, {2, 1, 1}, {2, 1, 1}, {2, 1, 1},
+		{4, 1, 1}, {4, 1, 1}, {4, 1, 1}, {4, 1, 1},
+
+		// 16-bit formats
+		{2, 1, 1}, {2, 1, 1}, {2, 1, 1},
+		{4, 1, 1}, {4, 1, 1}, {4, 1, 1},
+		{8, 1, 1}, {8, 1, 1}, {8, 1, 1},
+
+		// 32-bit formats
+		{4, 1, 1}, {4, 1, 1}, {4, 1, 1},
+		{8, 1, 1}, {8, 1, 1}, {8, 1, 1},
+		{16, 1, 1}, {16, 1, 1}, {16, 1, 1},
+
+		// special 4-channel formats
+		{4, 1, 1},
+		{4, 1, 1},
+		{4, 1, 1},
+
+		// hdr 32-bit formats
+		{4, 1, 1},
+		{4, 1, 1},
+
+		// bc formats
+		{8, 4, 4},
+		{8, 4, 4},
+		{8, 4, 4},
+		{8, 4, 4},
+		{16, 4, 4},
+		{16, 4, 4},
+		{16, 4, 4},
+		{16, 4, 4},
+		{8, 4, 4},
+		{8, 4, 4},
+		{16, 4, 4},
+		{16, 4, 4},
+		{16, 4, 4},
+		{16, 4, 4},
+		{16, 4, 4},
+		{16, 4, 4},
+
+		// etc formats
+		{8, 4, 4},
+		{8, 4, 4},
+		{8, 4, 4},
+		{8, 4, 4},
+		{16, 4, 4},
+		{16, 4, 4},
+		{8, 4, 4},
+		{8, 4, 4},
+		{16, 4, 4},
+		{16, 4, 4},
+
+		// astc formats
+		{16, 4, 4},
+		{16, 4, 4},
+		{16, 5, 4},
+		{16, 5, 4},
+		{16, 5, 5},
+		{16, 5, 5},
+		{16, 6, 5},
+		{16, 6, 5},
+		{16, 6, 6},
+		{16, 6, 6},
+		{16, 8, 5},
+		{16, 8, 5},
+		{16, 8, 6},
+		{16, 8, 6},
+		{16, 8, 8},
+		{16, 8, 8},
+		{16, 10, 5},
+		{16, 10, 5},
+		{16, 10, 6},
+		{16, 10, 6},
+		{16, 10, 8},
+		{16, 10, 8},
+		{16, 10, 10},
+		{16, 10, 10},
+		{16, 12, 10},
+		{16, 12, 10},
+		{16, 12, 12},
+		{16, 12, 12},
+
+		// depthstencil formats
+		{0, 0, 0},
+		{0, 0, 0},
+		{0, 0, 0},
+		{0, 0, 0},
+	};
+
+	assert(format < OPAL_TEXTURE_FORMAT_ENUM_MAX);
+	return format_blocks[format];
+}
+
+uint32_t opal_formatGetPlaneCount(Opal_TextureFormat format)
+{
+	if (format == OPAL_TEXTURE_FORMAT_D24_UNORM_S8_UINT || format == OPAL_TEXTURE_FORMAT_D32_SFLOAT_S8_UINT)
+		return 2;
+
+	return 1;
+}
+
+Opal_TextureFormat opal_formatToPlaneCopyFormat(Opal_TextureFormat format, uint32_t plane)
+{
+	assert(plane < opal_formatGetPlaneCount(format));
+
+	switch (format)
+	{
+		case OPAL_TEXTURE_FORMAT_D16_UNORM: return OPAL_TEXTURE_FORMAT_R16_UINT;
+		case OPAL_TEXTURE_FORMAT_D32_SFLOAT: return OPAL_TEXTURE_FORMAT_R32_UINT;
+
+		case OPAL_TEXTURE_FORMAT_D24_UNORM_S8_UINT:
+		case OPAL_TEXTURE_FORMAT_D32_SFLOAT_S8_UINT:
+			return (plane == OPAL_TEXTURE_PLANE_STENCIL) ? OPAL_TEXTURE_FORMAT_R8_UINT : OPAL_TEXTURE_FORMAT_R32_UINT;
+
+		default: return format;
+	}
+}
+
 #if !defined(OPAL_BACKEND_DIRECTX12)
 
 Opal_Result directx12_opalCreateInstance(const Opal_InstanceDesc *desc, Opal_Instance *instance)

@@ -36,6 +36,18 @@ static Opal_Result null_deviceGetAccelerationStructurePrebuildInfo(Opal_Device t
 	return OPAL_NOT_SUPPORTED;
 }
 
+static Opal_Result null_deviceGetBufferTextureLayout(Opal_Device this, Opal_TextureFormat format, uint32_t plane, Opal_Extent3D size, uint32_t layer_count, Opal_BufferTextureLayout *layout)
+{
+	OPAL_UNUSED(this);
+	OPAL_UNUSED(format);
+	OPAL_UNUSED(plane);
+	OPAL_UNUSED(size);
+	OPAL_UNUSED(layer_count);
+	OPAL_UNUSED(layout);
+
+	return OPAL_NOT_SUPPORTED;
+}
+
 static Opal_Result null_deviceGetSupportedSurfaceFormats(Opal_Device this, Opal_Surface surface, uint32_t *num_formats, Opal_SurfaceFormat *formats)
 {
 	OPAL_UNUSED(this);
@@ -546,10 +558,11 @@ static Opal_Result null_deviceSubmit(Opal_Device this, Opal_Queue queue, const O
 	return OPAL_NOT_SUPPORTED;
 }
 
-static Opal_Result null_deviceAcquire(Opal_Device this, Opal_Swapchain swapchain, Opal_TextureView *texture_view)
+static Opal_Result null_deviceAcquire(Opal_Device this, Opal_Swapchain swapchain, Opal_Texture *texture, Opal_TextureView *texture_view)
 {
 	OPAL_UNUSED(this);
 	OPAL_UNUSED(swapchain);
+	OPAL_UNUSED(texture);
 	OPAL_UNUSED(texture_view);
 
 	return OPAL_NOT_SUPPORTED;
@@ -977,6 +990,7 @@ static Opal_DeviceTable device_vtbl =
 	null_deviceGetInfo,
 	null_deviceGetQueue,
 	null_deviceGetAccelerationStructurePrebuildInfo,
+	null_deviceGetBufferTextureLayout,
 	null_deviceGetSupportedSurfaceFormats,
 	null_deviceGetSupportedPresentModes,
 	null_deviceGetPreferredSurfaceFormat,

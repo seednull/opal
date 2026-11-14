@@ -41,6 +41,9 @@ extern "C" {
 #define OPAL_DEFAULT_HEAP_SIZE 0x10000000
 #define OPAL_DEFAULT_HEAP_ALLOCATIONS 1000000
 #define OPAL_DEFAULT_HEAPS 64
+#define OPAL_TEXTURE_PLANE_COLOR 0
+#define OPAL_TEXTURE_PLANE_DEPTH 0
+#define OPAL_TEXTURE_PLANE_STENCIL 1
 
 // Opaque handles
 OPAL_DEFINE_HANDLE(Opal_Instance);
@@ -939,7 +942,11 @@ typedef struct Opal_BufferTransitionDesc_t
 
 typedef struct Opal_TextureTransitionDesc_t
 {
-	Opal_TextureView texture_view;
+	Opal_Texture texture;
+	uint32_t base_mip;
+	uint32_t mip_count;
+	uint32_t base_layer;
+	uint32_t layer_count;
 	Opal_TextureState state_before;
 	Opal_TextureState state_after;
 } Opal_TextureTransitionDesc;
@@ -949,7 +956,7 @@ typedef struct Opal_MemoryBarrierDesc_t
 	uint32_t num_buffers;
 	const Opal_Buffer *buffers;
 	uint32_t num_textures;
-	const Opal_TextureView *textures;
+	const Opal_Texture *textures;
 } Opal_MemoryBarrierDesc;
 
 typedef struct Opal_BarrierDesc_t
@@ -1001,6 +1008,8 @@ typedef struct Opal_TextureViewDesc_t
 	uint32_t mip_count;
 	uint32_t base_layer;
 	uint32_t layer_count;
+	uint32_t base_plane;
+	uint32_t plane_count;
 } Opal_TextureViewDesc;
 
 typedef struct Opal_SamplerDesc_t
@@ -1076,9 +1085,19 @@ typedef struct Opal_BufferTextureRegion_t
 {
 	Opal_Buffer buffer;
 	uint64_t offset;
+	uint64_t slice_size;
 	uint32_t row_size;
 	uint32_t num_rows;
 } Opal_BufferTextureRegion;
+
+typedef struct Opal_BufferTextureLayout_t
+{
+	uint64_t offset_alignment;
+	uint64_t size;
+	uint64_t slice_size;
+	uint32_t row_size;
+	uint32_t num_rows;
+} Opal_BufferTextureLayout;
 
 typedef struct Opal_Offset3D_t
 {
@@ -1096,7 +1115,11 @@ typedef struct Opal_Extent3D_t
 
 typedef struct Opal_TextureRegion_t
 {
-	Opal_TextureView texture_view;
+	Opal_Texture texture;
+	uint32_t mip;
+	uint32_t plane;
+	uint32_t base_layer;
+	uint32_t layer_count;
 	Opal_Offset3D offset;
 } Opal_TextureRegion;
 
@@ -1450,6 +1473,7 @@ typedef Opal_Result (*PFN_opalDestroyInstance)(Opal_Instance instance);
 typedef Opal_Result (*PFN_opalGetDeviceInfo)(Opal_Device device, Opal_DeviceInfo *info);
 typedef Opal_Result (*PFN_opalGetDeviceQueue)(Opal_Device device, Opal_DeviceEngineType engine_type, uint32_t index, Opal_Queue *queue);
 typedef Opal_Result (*PFN_opalGetAccelerationStructurePrebuildInfo)(Opal_Device device, const Opal_AccelerationStructureBuildDesc *desc, Opal_AccelerationStructurePrebuildInfo *info);
+typedef Opal_Result (*PFN_opalGetBufferTextureLayout)(Opal_Device device, Opal_TextureFormat format, uint32_t plane, Opal_Extent3D size, uint32_t layer_count, Opal_BufferTextureLayout *layout);
 typedef Opal_Result (*PFN_opalGetSupportedSurfaceFormats)(Opal_Device device, Opal_Surface surface, uint32_t *num_formats, Opal_SurfaceFormat *formats);
 typedef Opal_Result (*PFN_opalGetSupportedPresentModes)(Opal_Device device, Opal_Surface surface, uint32_t *num_present_modes, Opal_PresentMode *present_modes);
 typedef Opal_Result (*PFN_opalGetPreferredSurfaceFormat)(Opal_Device device, Opal_Surface surface, Opal_SurfaceFormat *format);
@@ -1512,7 +1536,7 @@ typedef Opal_Result (*PFN_opalWaitSemaphore)(Opal_Device device, Opal_Semaphore 
 typedef Opal_Result (*PFN_opalWaitQueue)(Opal_Device device, Opal_Queue queue);
 typedef Opal_Result (*PFN_opalWaitIdle)(Opal_Device device);
 typedef Opal_Result (*PFN_opalSubmit)(Opal_Device device, Opal_Queue queue, const Opal_SubmitDesc *desc);
-typedef Opal_Result (*PFN_opalAcquire)(Opal_Device device, Opal_Swapchain swapchain, Opal_TextureView *texture_view);
+typedef Opal_Result (*PFN_opalAcquire)(Opal_Device device, Opal_Swapchain swapchain, Opal_Texture *texture, Opal_TextureView *texture_view);
 typedef Opal_Result (*PFN_opalPresent)(Opal_Device device, Opal_Swapchain swapchain);
 
 typedef Opal_Result (*PFN_opalCmdSetDescriptorHeap)(Opal_Device device, Opal_CommandBuffer command_buffer, Opal_DescriptorHeap descriptor_heap);
@@ -1579,6 +1603,7 @@ typedef struct Opal_DeviceTable_t
 	PFN_opalGetDeviceInfo getDeviceInfo;
 	PFN_opalGetDeviceQueue getDeviceQueue;
 	PFN_opalGetAccelerationStructurePrebuildInfo getAccelerationStructurePrebuildInfo;
+	PFN_opalGetBufferTextureLayout getBufferTextureLayout;
 	PFN_opalGetSupportedSurfaceFormats getSupportedSurfaceFormats;
 	PFN_opalGetSupportedPresentModes getSupportedPresentModes;
 	PFN_opalGetPreferredSurfaceFormat getPreferredSurfaceFormat;
@@ -1710,6 +1735,7 @@ OPAL_APIENTRY Opal_Result opalDestroyInstance(Opal_Instance instance);
 OPAL_APIENTRY Opal_Result opalGetDeviceInfo(Opal_Device device, Opal_DeviceInfo *info);
 OPAL_APIENTRY Opal_Result opalGetDeviceQueue(Opal_Device device, Opal_DeviceEngineType engine_type, uint32_t index, Opal_Queue *queue);
 OPAL_APIENTRY Opal_Result opalGetAccelerationStructurePrebuildInfo(Opal_Device device, const Opal_AccelerationStructureBuildDesc *desc, Opal_AccelerationStructurePrebuildInfo *info);
+OPAL_APIENTRY Opal_Result opalGetBufferTextureLayout(Opal_Device device, Opal_TextureFormat format, uint32_t plane, Opal_Extent3D size, uint32_t layer_count, Opal_BufferTextureLayout *layout);
 OPAL_APIENTRY Opal_Result opalGetSupportedSurfaceFormats(Opal_Device device, Opal_Surface surface, uint32_t *num_formats, Opal_SurfaceFormat *formats);
 OPAL_APIENTRY Opal_Result opalGetSupportedPresentModes(Opal_Device device, Opal_Surface surface, uint32_t *num_present_modes, Opal_PresentMode *present_modes);
 OPAL_APIENTRY Opal_Result opalGetPreferredSurfaceFormat(Opal_Device device, Opal_Surface surface, Opal_SurfaceFormat *format);
@@ -1772,7 +1798,7 @@ OPAL_APIENTRY Opal_Result opalWaitSemaphore(Opal_Device device, Opal_Semaphore s
 OPAL_APIENTRY Opal_Result opalWaitQueue(Opal_Device device, Opal_Queue queue);
 OPAL_APIENTRY Opal_Result opalWaitIdle(Opal_Device device);
 OPAL_APIENTRY Opal_Result opalSubmit(Opal_Device device, Opal_Queue queue, const Opal_SubmitDesc *desc);
-OPAL_APIENTRY Opal_Result opalAcquire(Opal_Device device, Opal_Swapchain swapchain, Opal_TextureView *texture_view);
+OPAL_APIENTRY Opal_Result opalAcquire(Opal_Device device, Opal_Swapchain swapchain, Opal_Texture *texture, Opal_TextureView *texture_view);
 OPAL_APIENTRY Opal_Result opalPresent(Opal_Device device, Opal_Swapchain swapchain);
 
 OPAL_APIENTRY Opal_Result opalCmdSetDescriptorHeap(Opal_Device device, Opal_CommandBuffer command_buffer, Opal_DescriptorHeap descriptor_heap);

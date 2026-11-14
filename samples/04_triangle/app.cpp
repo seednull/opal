@@ -394,11 +394,12 @@ void Application::render()
 {
 	uint64_t index = current_frame % IN_FLIGHT_FRAMES;
 
+	Opal_Texture swapchain_texture = OPAL_NULL_HANDLE;
 	Opal_TextureView swapchain_texture_view = OPAL_NULL_HANDLE;
 	Opal_CommandAllocator command_allocator = command_allocators[index];
 	Opal_CommandBuffer command_buffer = command_buffers[index];
 
-	Opal_Result result = opalAcquire(device, swapchain, &swapchain_texture_view);
+	Opal_Result result = opalAcquire(device, swapchain, &swapchain_texture, &swapchain_texture_view);
 	assert(result == OPAL_SUCCESS);
 
 	result = opalWaitSemaphore(device, semaphore, wait_frame, WAIT_TIMEOUT_MS);
@@ -412,7 +413,7 @@ void Application::render()
 
 	Opal_TextureTransitionDesc graphics_begin_transitions[] =
 	{
-		{ swapchain_texture_view, OPAL_TEXTURE_STATE_UNDEFINED, OPAL_TEXTURE_STATE_FRAMEBUFFER_ATTACHMENT },
+		{ swapchain_texture, 0, 1, 0, 1, OPAL_TEXTURE_STATE_UNDEFINED, OPAL_TEXTURE_STATE_FRAMEBUFFER_ATTACHMENT },
 	};
 
 	Opal_BarrierDesc graphics_begin_barrier = {};
@@ -467,7 +468,7 @@ void Application::render()
 
 	Opal_TextureTransitionDesc graphics_end_transitions[] =
 	{
-		{ swapchain_texture_view, OPAL_TEXTURE_STATE_FRAMEBUFFER_ATTACHMENT, OPAL_TEXTURE_STATE_PRESENT },
+		{ swapchain_texture, 0, 1, 0, 1, OPAL_TEXTURE_STATE_FRAMEBUFFER_ATTACHMENT, OPAL_TEXTURE_STATE_PRESENT },
 	};
 
 	Opal_BarrierDesc graphics_end_barrier = {};

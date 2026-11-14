@@ -657,8 +657,18 @@ DXGI_FORMAT directx12_helperToDepthTypelessFormat(DXGI_FORMAT format)
 	}
 }
 
-DXGI_FORMAT directx12_helperToDepthShaderResourceFormat(DXGI_FORMAT format)
+DXGI_FORMAT directx12_helperToShaderResourceFormat(DXGI_FORMAT format, uint32_t plane)
 {
+	if (plane == OPAL_TEXTURE_PLANE_STENCIL)
+	{
+		switch (format)
+		{
+			case DXGI_FORMAT_D24_UNORM_S8_UINT: return DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+			case DXGI_FORMAT_D32_FLOAT_S8X24_UINT: return DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+			default: assert(0); return DXGI_FORMAT_UNKNOWN;
+		}
+	}
+
 	switch (format)
 	{
 		case DXGI_FORMAT_D16_UNORM: return DXGI_FORMAT_R16_UNORM;
@@ -667,6 +677,25 @@ DXGI_FORMAT directx12_helperToDepthShaderResourceFormat(DXGI_FORMAT format)
 		case DXGI_FORMAT_D32_FLOAT_S8X24_UINT: return DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
 		default: return format;
 	}
+}
+
+DXGI_FORMAT directx12_helperToFootprintFormat(DXGI_FORMAT format, uint32_t plane)
+{
+	switch (format)
+	{
+		case DXGI_FORMAT_D24_UNORM_S8_UINT:
+		case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+			return (plane == OPAL_TEXTURE_PLANE_STENCIL) ? DXGI_FORMAT_R8_TYPELESS : DXGI_FORMAT_R32_TYPELESS;
+
+		default:
+			assert(plane == 0);
+			return format;
+	}
+}
+
+UINT directx12_helperToSubresourceIndex(UINT mip, UINT layer, UINT plane, UINT mip_count, UINT layer_count)
+{
+	return mip + layer * mip_count + plane * mip_count * layer_count;
 }
 
 DXGI_USAGE directx12_helperToDXGIUsage(Opal_TextureUsageFlags usage)
