@@ -2,6 +2,7 @@
 #include "common/intrinsics.h"
 
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -49,6 +50,72 @@ static int vulkan_compareBindings(const void *b0, const void *b1)
 	return (binding0 > binding1) - (binding0 < binding1);
 }
 
+static void vulkan_reportDeviceFault(Vulkan_Device *device_ptr)
+{
+	Opal_InstanceDebugMessageCallback callback = device_ptr->instance->callbacks.debug_message;
+	if (callback.function == NULL || device_ptr->vk.vkGetDeviceFaultInfoEXT == NULL)
+		return;
+
+	VkDeviceFaultCountsEXT counts = {0};
+	counts.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT;
+	if (device_ptr->vk.vkGetDeviceFaultInfoEXT(device_ptr->device, &counts, NULL) != VK_SUCCESS)
+		return;
+
+	opal_bumpReset(&device_ptr->bump);
+
+	uint64_t address_size = (uint64_t)counts.addressInfoCount * sizeof(VkDeviceFaultAddressInfoEXT);
+	uint64_t size = address_size + (uint64_t)counts.vendorInfoCount * sizeof(VkDeviceFaultVendorInfoEXT);
+	if (size > UINT32_MAX)
+		return;
+
+	opal_bumpAlloc(&device_ptr->bump, (uint32_t)size);
+
+	VkDeviceFaultInfoEXT info = {0};
+	info.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT;
+	info.pAddressInfos = (VkDeviceFaultAddressInfoEXT *)device_ptr->bump.data;
+	info.pVendorInfos = (VkDeviceFaultVendorInfoEXT *)(device_ptr->bump.data + (uint32_t)address_size);
+
+	VkResult result = device_ptr->vk.vkGetDeviceFaultInfoEXT(device_ptr->device, &counts, &info);
+	if (result != VK_SUCCESS && result != VK_INCOMPLETE)
+		return;
+
+	Opal_DebugMessage message = {0};
+	message.severity = OPAL_DEBUG_MESSAGE_SEVERITY_ERROR;
+	message.type = OPAL_DEBUG_MESSAGE_TYPE_GENERAL;
+	message.id = VK_ERROR_DEVICE_LOST;
+	message.id_name = "device lost";
+	message.text = info.description;
+
+	callback.function(&message, callback.user_data);
+
+	char text[VK_MAX_DESCRIPTION_SIZE + 64];
+	message.text = text;
+
+	for (uint32_t i = 0; i < counts.addressInfoCount; ++i)
+	{
+		const VkDeviceFaultAddressInfoEXT *address = &info.pAddressInfos[i];
+		message.id = (int32_t)address->addressType;
+
+		unsigned long long reported_address = address->reportedAddress;
+		unsigned long long precision = address->addressPrecision;
+
+		snprintf(text, sizeof(text), "GPU address 0x%llx (precision 0x%llx)", reported_address, precision);
+		callback.function(&message, callback.user_data);
+	}
+
+	message.id = VK_ERROR_DEVICE_LOST;
+	for (uint32_t i = 0; i < counts.vendorInfoCount; ++i)
+	{
+		const VkDeviceFaultVendorInfoEXT *vendor = &info.pVendorInfos[i];
+
+		unsigned long long fault_code = vendor->vendorFaultCode;
+		unsigned long long fault_data = vendor->vendorFaultData;
+
+		snprintf(text, sizeof(text), "%s [code 0x%llx, data 0x%llx]", vendor->description, fault_code, fault_data);
+		callback.function(&message, callback.user_data);
+	}
+}
+
 static Opal_Result vulkan_checkResult(Vulkan_Device *device_ptr, VkResult result)
 {
 	assert(device_ptr);
@@ -71,6 +138,8 @@ static Opal_Result vulkan_checkResult(Vulkan_Device *device_ptr, VkResult result
 
 		case VK_ERROR_DEVICE_LOST:
 			device_ptr->lost = VK_TRUE;
+
+			vulkan_reportDeviceFault(device_ptr);
 			return OPAL_DEVICE_LOST;
 
 		default:

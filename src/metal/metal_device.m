@@ -4545,10 +4545,34 @@ Opal_Result metal_deviceInitialize(Metal_Device *device_ptr, Metal_Instance *ins
 		device_ptr->loss_token = loss_token;
 
 		// lost handler
+		Opal_InstanceDebugMessageCallback callback = device_ptr->instance->callbacks.debug_message;
 		device_ptr->device_lost_handler = [^(id<MTLCommandBuffer> buffer)
 		{
-			if (buffer.error.code == MTLCommandBufferErrorAccessRevoked)
+			NSError *error = buffer.error;
+			if (error.code != MTLCommandBufferErrorAccessRevoked)
+				return;
+
+			@synchronized (loss_token)
+			{
+				if (loss_token.cancelled)
+					return;
+
 				[loss_token cancel];
+			}
+
+			if (!callback.function)
+				return;
+
+			@autoreleasepool
+			{
+				Opal_DebugMessage message = {0};
+				message.severity = OPAL_DEBUG_MESSAGE_SEVERITY_ERROR;
+				message.type = OPAL_DEBUG_MESSAGE_TYPE_GENERAL;
+				message.id = (int32_t)error.code;
+				message.id_name = "device lost";
+				message.text = error.localizedDescription.UTF8String;
+				callback.function(&message, callback.user_data);
+			}
 		} copy];
 
 		assert(device_ptr->device_lost_handler);

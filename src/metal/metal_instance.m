@@ -182,6 +182,7 @@ Opal_Result metal_opalCreateInstance(const Opal_InstanceDesc *desc, Opal_Instanc
 	ptr->vtbl = &instance_vtbl;
 
 	// data
+	ptr->callbacks = desc->callbacks;
 	ptr->heap_size = desc->heap_size;
 	ptr->max_heap_allocations = desc->max_heap_allocations;
 	ptr->max_heaps = desc->max_heaps;

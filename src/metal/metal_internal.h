@@ -66,6 +66,7 @@ typedef struct Metal_DeviceEnginesInfo_t
 typedef struct Metal_Instance_t
 {
 	Opal_InstanceTable *vtbl;
+	Opal_InstanceCallbacks callbacks;
 	uint32_t heap_size;
 	uint32_t max_heap_allocations;
 	uint32_t max_heaps;

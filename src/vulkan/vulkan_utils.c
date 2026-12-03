@@ -1286,8 +1286,12 @@ Opal_Result vulkan_helperCreateDevice(VkPhysicalDevice physical_device, Vulkan_D
 	assert(device);
 
 	// get physical device features
+	VkPhysicalDeviceFaultFeaturesEXT fault_features = {0};
+	fault_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+
 	VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamic_rendering_features = {0};
 	dynamic_rendering_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR;
+	dynamic_rendering_features.pNext = &fault_features;
 
 	VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration_structure_features = {0};
 	acceleration_structure_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
@@ -1350,6 +1354,7 @@ Opal_Result vulkan_helperCreateDevice(VkPhysicalDevice physical_device, Vulkan_D
 	VkBool32 has_timeline_semaphores = VK_FALSE;
 	VkBool32 has_descriptor_buffer = VK_FALSE;
 	VkBool32 has_push_descriptor = VK_FALSE;
+	VkBool32 has_device_fault = VK_FALSE;
 
 	for (uint32_t i = 0; i < num_device_extensions; ++i)
 	{
@@ -1381,6 +1386,9 @@ Opal_Result vulkan_helperCreateDevice(VkPhysicalDevice physical_device, Vulkan_D
 
 		if (strcmp(device_extension_name, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME) == 0)
 			has_push_descriptor = VK_TRUE;
+
+		if (strcmp(device_extension_name, VK_EXT_DEVICE_FAULT_EXTENSION_NAME) == 0)
+			has_device_fault = fault_features.deviceFault;
 	}
 
 	free(device_extensions);
@@ -1500,6 +1508,18 @@ Opal_Result vulkan_helperCreateDevice(VkPhysicalDevice physical_device, Vulkan_D
 	if (has_push_descriptor == VK_TRUE)
 	{
 		extensions[num_extensions++] = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
+	}
+
+	if (has_device_fault == VK_TRUE)
+	{
+		extensions[num_extensions++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
+
+		fault_features.deviceFaultVendorBinary = VK_FALSE;
+
+		paravozik->next = &fault_features;
+
+		paravozik = (VkParavozikKHR *)&fault_features;
+		paravozik->next = NULL;
 	}
 
 	// get physical device queues

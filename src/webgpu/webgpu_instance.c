@@ -65,12 +65,27 @@ static void webgpu_uncapturedErrorCallback(WGPUErrorType type, char const *messa
 
 static void webgpu_deviceLostCallback(WGPUDeviceLostReason reason, const char *message, void *user_data)
 {
-	OPAL_UNUSED(message);
 	if (reason == WGPUDeviceLostReason_Destroyed)
 		return;
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)user_data;
+	const WebGPU_Instance *instance_ptr = device_ptr->instance;
+	if (instance_ptr == NULL)
+		return;
+
 	device_ptr->lost = 1;
+
+	if (instance_ptr->callbacks.debug_message.function == NULL)
+		return;
+
+	Opal_DebugMessage opal_message = {0};
+	opal_message.severity = OPAL_DEBUG_MESSAGE_SEVERITY_ERROR;
+	opal_message.type = OPAL_DEBUG_MESSAGE_TYPE_GENERAL;
+	opal_message.id = (int32_t)reason;
+	opal_message.id_name = "device lost";
+	opal_message.text = message;
+
+	instance_ptr->callbacks.debug_message.function(&opal_message, instance_ptr->callbacks.debug_message.user_data);
 }
 
 static WGPUAdapter webgpu_requestAdapterSync(WGPUInstance instance, WGPUPowerPreference preference)
@@ -231,6 +246,7 @@ static Opal_Result webgpu_instanceCreateDefaultDevice(Opal_Instance this, Opal_D
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)malloc(sizeof(WebGPU_Device));
 	assert(device_ptr);
+	memset(device_ptr, 0, sizeof(WebGPU_Device));
 
 	WGPUDevice webgpu_device = webgpu_requestDeviceSync(webgpu_adapter, instance_ptr, device_ptr);
 	if (webgpu_device == NULL)

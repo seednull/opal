@@ -32,17 +32,28 @@ static void __stdcall directx12_debugMessageCallback(D3D12_MESSAGE_CATEGORY cate
 	if (instance_ptr->callbacks.debug_message.function == NULL)
 		return;
 
-	if (severity > D3D12_MESSAGE_SEVERITY_WARNING)
+	uint32_t device_removal = (id == D3D12_MESSAGE_ID_DEVICE_REMOVAL_PROCESS_AT_FAULT);
+	device_removal |= (id == D3D12_MESSAGE_ID_DEVICE_REMOVAL_PROCESS_POSSIBLY_AT_FAULT);
+	device_removal |= (id == D3D12_MESSAGE_ID_DEVICE_REMOVAL_PROCESS_NOT_AT_FAULT);
+
+	if (severity > D3D12_MESSAGE_SEVERITY_WARNING && !device_removal)
 		return;
 
 	Opal_DebugMessageSeverity opal_severity = OPAL_DEBUG_MESSAGE_SEVERITY_WARNING;
+	Opal_DebugMessageType opal_type = OPAL_DEBUG_MESSAGE_TYPE_VALIDATION;
 
 	if (severity != D3D12_MESSAGE_SEVERITY_WARNING)
 		opal_severity = OPAL_DEBUG_MESSAGE_SEVERITY_ERROR;
 
+	if (device_removal)
+	{
+		opal_severity = OPAL_DEBUG_MESSAGE_SEVERITY_ERROR;
+		opal_type = OPAL_DEBUG_MESSAGE_TYPE_GENERAL;
+	}
+
 	Opal_DebugMessage opal_message = {0};
 	opal_message.severity = opal_severity;
-	opal_message.type = OPAL_DEBUG_MESSAGE_TYPE_VALIDATION;
+	opal_message.type = opal_type;
 	opal_message.id = (int32_t)id;
 	opal_message.id_name = NULL;
 	opal_message.text = description;
@@ -93,6 +104,8 @@ static Opal_Result directx12_checkResult(DirectX12_Device *device_ptr, HRESULT h
 	if (FAILED(ID3D12Device_GetDeviceRemovedReason(device_ptr->device)))
 	{
 		device_ptr->lost = 1;
+
+		directx12_flushDebugMessages(device_ptr);
 		return OPAL_DEVICE_LOST;
 	}
 
@@ -5812,10 +5825,13 @@ Opal_Result directx12_deviceInitialize(DirectX12_Device *device_ptr, DirectX12_I
 		if (device_ptr->info_queue != NULL)
 		{
 			D3D12_MESSAGE_SEVERITY severities[] = {D3D12_MESSAGE_SEVERITY_CORRUPTION, D3D12_MESSAGE_SEVERITY_ERROR, D3D12_MESSAGE_SEVERITY_WARNING};
+			D3D12_MESSAGE_ID ids[] = {D3D12_MESSAGE_ID_DEVICE_REMOVAL_PROCESS_AT_FAULT, D3D12_MESSAGE_ID_DEVICE_REMOVAL_PROCESS_POSSIBLY_AT_FAULT, D3D12_MESSAGE_ID_DEVICE_REMOVAL_PROCESS_NOT_AT_FAULT};
 
 			D3D12_INFO_QUEUE_FILTER filter = {0};
 			filter.AllowList.NumSeverities = sizeof(severities) / sizeof(severities[0]);
 			filter.AllowList.pSeverityList = severities;
+			filter.AllowList.NumIDs = sizeof(ids) / sizeof(ids[0]);
+			filter.AllowList.pIDList = ids;
 
 			HRESULT hr = ID3D12InfoQueue_PushStorageFilter(device_ptr->info_queue, &filter);
 			assert(SUCCEEDED(hr));
