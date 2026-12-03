@@ -1285,59 +1285,14 @@ Opal_Result vulkan_helperCreateDevice(VkPhysicalDevice physical_device, Vulkan_D
 	assert(info);
 	assert(device);
 
-	// get physical device features
-	VkPhysicalDeviceFaultFeaturesEXT fault_features = {0};
-	fault_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
-
-	VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamic_rendering_features = {0};
-	dynamic_rendering_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR;
-	dynamic_rendering_features.pNext = &fault_features;
-
-	VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration_structure_features = {0};
-	acceleration_structure_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
-	acceleration_structure_features.pNext = &dynamic_rendering_features;
-
-	VkPhysicalDeviceBufferDeviceAddressFeaturesKHR buffer_device_address_features = {0};
-	buffer_device_address_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR;
-	buffer_device_address_features.pNext = &acceleration_structure_features;
-
-	VkPhysicalDeviceRayTracingPipelineFeaturesKHR raytracing_features = {0};
-	raytracing_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
-	raytracing_features.pNext = &buffer_device_address_features;
-
-	VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR raytracing_maintenance_features = {0};
-	raytracing_maintenance_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_MAINTENANCE_1_FEATURES_KHR;
-	raytracing_maintenance_features.pNext = &raytracing_features;
-
-	VkPhysicalDeviceMeshShaderFeaturesEXT mesh_features = {0};
-	mesh_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
-	mesh_features.pNext = &raytracing_maintenance_features;
-
-	VkPhysicalDeviceTimelineSemaphoreFeaturesKHR timeline_semaphore_features = {0};
-	timeline_semaphore_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES_KHR;
-	timeline_semaphore_features.pNext = &mesh_features;
-
-	VkPhysicalDeviceDescriptorBufferFeaturesEXT descriptor_buffer_features = {0};
-	descriptor_buffer_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT;
-	descriptor_buffer_features.pNext = &timeline_semaphore_features;
-
-	VkPhysicalDeviceShaderDrawParametersFeatures draw_parameters_features = {0};
-	draw_parameters_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES;
-	draw_parameters_features.pNext = &descriptor_buffer_features;
-
-	VkPhysicalDeviceFeatures2 features = {0};
-	features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-	features.pNext = &draw_parameters_features;
-
-	vkGetPhysicalDeviceFeatures2(physical_device, &features);
-
-	// check available device extensions
 	uint32_t num_device_extensions = 0;
 	VkResult result = vkEnumerateDeviceExtensionProperties(physical_device, NULL, &num_device_extensions, NULL);
-	if (result != VK_SUCCESS)
+	if (result != VK_SUCCESS || num_device_extensions == 0)
 		return OPAL_VULKAN_ERROR;
 
-	VkExtensionProperties *device_extensions = malloc(sizeof(VkExtensionProperties) * num_device_extensions);
+	VkExtensionProperties *device_extensions = malloc(sizeof(*device_extensions) * num_device_extensions);
+	assert(device_extensions);
+
 	result = vkEnumerateDeviceExtensionProperties(physical_device, NULL, &num_device_extensions, device_extensions);
 	if (result != VK_SUCCESS)
 	{
@@ -1345,182 +1300,89 @@ Opal_Result vulkan_helperCreateDevice(VkPhysicalDevice physical_device, Vulkan_D
 		return OPAL_VULKAN_ERROR;
 	}
 
-	VkBool32 has_dynamic_rendering = VK_FALSE;
-	VkBool32 has_acceleration_structure = VK_FALSE;
-	VkBool32 has_buffer_device_address = VK_FALSE;
-	VkBool32 has_raytracing = VK_FALSE;
-	VkBool32 has_raytracing_maintenance = VK_FALSE;
-	VkBool32 has_meshlet = VK_FALSE;
-	VkBool32 has_timeline_semaphores = VK_FALSE;
-	VkBool32 has_descriptor_buffer = VK_FALSE;
-	VkBool32 has_push_descriptor = VK_FALSE;
-	VkBool32 has_device_fault = VK_FALSE;
+	VkPhysicalDeviceShaderDrawParametersFeatures draw_parameters = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES};
+	VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamic_rendering = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR};
+	VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration_structure = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+	VkPhysicalDeviceBufferDeviceAddressFeaturesKHR buffer_device_address = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR};
+	VkPhysicalDeviceRayTracingPipelineFeaturesKHR raytracing = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR};
+	VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR raytracing_maintenance = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_MAINTENANCE_1_FEATURES_KHR};
+	VkPhysicalDeviceMeshShaderFeaturesEXT mesh = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
+	VkPhysicalDeviceTimelineSemaphoreFeaturesKHR timeline_semaphore = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES_KHR};
+	VkPhysicalDeviceDescriptorBufferFeaturesEXT descriptor_buffer = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT};
+	VkPhysicalDeviceFaultFeaturesEXT fault = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+
+	typedef struct Vulkan_DeviceExtension_t
+	{
+		const char *name;
+		VkBaseOutStructure *features;
+		VkBool32 supported;
+	} Vulkan_DeviceExtension;
+
+	Vulkan_DeviceExtension optional_extensions[] =
+	{
+		{ VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, (VkBaseOutStructure *)&dynamic_rendering },
+		{ VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME, NULL },
+		{ VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME, NULL },
+		{ VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, (VkBaseOutStructure *)&acceleration_structure },
+		{ VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, NULL },
+		{ VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME, NULL },
+		{ VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME, (VkBaseOutStructure *)&buffer_device_address },
+		{ VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME, (VkBaseOutStructure *)&raytracing },
+		{ VK_KHR_SPIRV_1_4_EXTENSION_NAME, NULL },
+		{ VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME, NULL },
+		{ VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME, (VkBaseOutStructure *)&raytracing_maintenance },
+		{ VK_EXT_MESH_SHADER_EXTENSION_NAME, (VkBaseOutStructure *)&mesh },
+		{ VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME, (VkBaseOutStructure *)&timeline_semaphore },
+		{ VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME, (VkBaseOutStructure *)&descriptor_buffer },
+		{ VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, NULL },
+		{ VK_EXT_DEVICE_FAULT_EXTENSION_NAME, (VkBaseOutStructure *)&fault },
+	};
+	const uint32_t num_optional_extensions = sizeof(optional_extensions) / sizeof(optional_extensions[0]);
 
 	for (uint32_t i = 0; i < num_device_extensions; ++i)
 	{
-		const char *device_extension_name = device_extensions[i].extensionName;
-
-		if (strcmp(device_extension_name, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) == 0)
-			has_dynamic_rendering = dynamic_rendering_features.dynamicRendering;
-
-		if (strcmp(device_extension_name, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) == 0)
-			has_acceleration_structure = acceleration_structure_features.accelerationStructure;
-
-		if (strcmp(device_extension_name, VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME) == 0)
-			has_buffer_device_address = buffer_device_address_features.bufferDeviceAddress;
-
-		if (strcmp(device_extension_name, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME) == 0)
-			has_raytracing = raytracing_features.rayTracingPipeline;
-
-		if (strcmp(device_extension_name, VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME) == 0)
-			has_raytracing_maintenance = raytracing_maintenance_features.rayTracingMaintenance1;
-
-		if (strcmp(device_extension_name, VK_EXT_MESH_SHADER_EXTENSION_NAME) == 0)
-			has_meshlet = mesh_features.meshShader && mesh_features.taskShader;
-
-		if (strcmp(device_extension_name, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME) == 0)
-			has_timeline_semaphores = timeline_semaphore_features.timelineSemaphore;
-
-		if (strcmp(device_extension_name, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME) == 0)
-			has_descriptor_buffer = descriptor_buffer_features.descriptorBuffer;
-
-		if (strcmp(device_extension_name, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME) == 0)
-			has_push_descriptor = VK_TRUE;
-
-		if (strcmp(device_extension_name, VK_EXT_DEVICE_FAULT_EXTENSION_NAME) == 0)
-			has_device_fault = fault_features.deviceFault;
+		const char *name = device_extensions[i].extensionName;
+		for (uint32_t j = 0; j < num_optional_extensions; ++j)
+		{
+			if (strcmp(name, optional_extensions[j].name) == 0)
+			{
+				optional_extensions[j].supported = VK_TRUE;
+				break;
+			}
+		}
 	}
 
 	free(device_extensions);
 
-	// fill required extensions
-	const char *extensions[32];
+	const char *extensions[32] = {0};
 	uint32_t num_extensions = 0;
 
 	extensions[num_extensions++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
 
-	typedef struct VkParavozikKHR_t
+	VkPhysicalDeviceFeatures2 features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+	features.pNext = &draw_parameters;
+
+	for (uint32_t i = 0; i < num_optional_extensions; ++i)
 	{
-		VkStructureType type;
-		void *next;
-	} VkParavozikKHR;
+		const Vulkan_DeviceExtension *extension = &optional_extensions[i];
+		if (!extension->supported)
+			continue;
 
-	VkParavozikKHR *paravozik = (VkParavozikKHR *)&features;
-	paravozik->next = NULL;
+		extensions[num_extensions++] = extension->name;
 
-	if (draw_parameters_features.shaderDrawParameters == VK_TRUE)
-	{
-		paravozik->next = &draw_parameters_features;
-
-		paravozik = (VkParavozikKHR *)&draw_parameters_features;
-		paravozik->next = NULL;
+		if (extension->features)
+		{
+			extension->features->pNext = features.pNext;
+			features.pNext = extension->features;
+		}
 	}
 
-	if (has_dynamic_rendering == VK_TRUE)
-	{
-		extensions[num_extensions++] = VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME;
-		extensions[num_extensions++] = VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME;
-		extensions[num_extensions++] = VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME;
+	vkGetPhysicalDeviceFeatures2(physical_device, &features);
 
-		paravozik->next = &dynamic_rendering_features;
-
-		paravozik = (VkParavozikKHR *)&dynamic_rendering_features;
-		paravozik->next = NULL;
-	}
-
-	if (has_acceleration_structure == VK_TRUE)
-	{
-		extensions[num_extensions++] = VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
-		extensions[num_extensions++] = VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME;
-		extensions[num_extensions++] = VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME;
-
-		paravozik->next = &acceleration_structure_features;
-
-		paravozik = (VkParavozikKHR *)&acceleration_structure_features;
-		paravozik->next = NULL;
-	}
-
-	if (has_buffer_device_address == VK_TRUE)
-	{
-		extensions[num_extensions++] = VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME;
-
-		paravozik->next = &buffer_device_address_features;
-
-		paravozik = (VkParavozikKHR *)&buffer_device_address_features;
-		paravozik->next = NULL;
-	}
-
-	if (has_raytracing == VK_TRUE)
-	{
-		extensions[num_extensions++] = VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME;
-		extensions[num_extensions++] = VK_KHR_SPIRV_1_4_EXTENSION_NAME;
-		extensions[num_extensions++] = VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME;
-
-		paravozik->next = &raytracing_features;
-
-		paravozik = (VkParavozikKHR *)&raytracing_features;
-		paravozik->next = NULL;
-	}
-
-	if (has_raytracing_maintenance == VK_TRUE)
-	{
-		extensions[num_extensions++] = VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME;
-
-		paravozik->next = &raytracing_maintenance_features;
-
-		paravozik = (VkParavozikKHR *)&raytracing_maintenance_features;
-		paravozik->next = NULL;
-	}
-
-	if (has_meshlet == VK_TRUE)
-	{
-		extensions[num_extensions++] = VK_EXT_MESH_SHADER_EXTENSION_NAME;
-
-		mesh_features.multiviewMeshShader = VK_FALSE;
-		mesh_features.primitiveFragmentShadingRateMeshShader = VK_FALSE;
-
-		paravozik->next = &mesh_features;
-
-		paravozik = (VkParavozikKHR *)&mesh_features;
-		paravozik->next = NULL;
-	}
-
-	if (has_timeline_semaphores == VK_TRUE)
-	{
-		extensions[num_extensions++] = VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME;
-
-		paravozik->next = &timeline_semaphore_features;
-
-		paravozik = (VkParavozikKHR *)&timeline_semaphore_features;
-		paravozik->next = NULL;
-	}
-
-	if (has_descriptor_buffer == VK_TRUE)
-	{
-		extensions[num_extensions++] = VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME;
-
-		paravozik->next = &descriptor_buffer_features;
-
-		paravozik = (VkParavozikKHR *)&descriptor_buffer_features;
-		paravozik->next = NULL;
-	}
-
-	if (has_push_descriptor == VK_TRUE)
-	{
-		extensions[num_extensions++] = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
-	}
-
-	if (has_device_fault == VK_TRUE)
-	{
-		extensions[num_extensions++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
-
-		fault_features.deviceFaultVendorBinary = VK_FALSE;
-
-		paravozik->next = &fault_features;
-
-		paravozik = (VkParavozikKHR *)&fault_features;
-		paravozik->next = NULL;
-	}
+	mesh.meshShader = mesh.meshShader && mesh.taskShader;
+	mesh.multiviewMeshShader = VK_FALSE;
+	mesh.primitiveFragmentShadingRateMeshShader = VK_FALSE;
+	fault.deviceFaultVendorBinary = VK_FALSE;
 
 	// get physical device queues
 	vulkan_helperFillDeviceEnginesInfo(physical_device, info);
@@ -1528,11 +1390,7 @@ Opal_Result vulkan_helperCreateDevice(VkPhysicalDevice physical_device, Vulkan_D
 
 	uint32_t max_queues = 0;
 	for (uint32_t i = 0; i < OPAL_DEVICE_ENGINE_TYPE_ENUM_MAX; ++i)
-	{
-		uint32_t queue_count = info->queue_counts[i];
-		if (max_queues < queue_count)
-			max_queues = queue_count;
-	}
+		max_queues = max(max_queues, info->queue_counts[i]);
 
 	float *queue_priorities = (float *)malloc(sizeof(float) * max_queues);
 	for (uint32_t i = 0; i < max_queues; ++i)
