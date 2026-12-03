@@ -39,6 +39,7 @@ typedef struct WebGPU_Device_t
 	WGPUDevice device;
 	WGPULimits limits;
 	Opal_Queue queue;
+	uint32_t lost;
 
 	Opal_Bump bump;
 

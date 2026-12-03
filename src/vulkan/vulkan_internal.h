@@ -119,6 +119,7 @@ typedef struct Vulkan_Device_t
 	VolkDeviceTable vk;
 	VkPhysicalDevice physical_device;
 	VkDevice device;
+	VkBool32 lost;
 	VkPhysicalDeviceRayTracingPipelinePropertiesKHR raytrace_properties;
 	VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_buffer_properties;
 	uint32_t max_dynamic_uniform_buffers;

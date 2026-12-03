@@ -114,6 +114,7 @@ typedef struct DirectX12_Device_t
 	DirectX12_Instance *instance;
 	IDXGIAdapter1 *adapter;
 	ID3D12Device *device;
+	uint32_t lost;
 
 	DirectX12_DeviceEnginesInfo device_engines_info;
 	Opal_Queue *queue_handles[OPAL_DEVICE_ENGINE_TYPE_ENUM_MAX];

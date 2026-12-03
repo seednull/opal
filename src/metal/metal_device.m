@@ -380,9 +380,11 @@ static void metal_destroyCommandBuffer(Metal_Device *device_ptr, Metal_CommandBu
 	assert(command_buffer_ptr);
 
 	OPAL_UNUSED(device_ptr);
-	OPAL_UNUSED(command_buffer_ptr);
 
-	// TODO:
+	@autoreleasepool
+	{
+		[command_buffer_ptr->command_buffer release];
+	}
 }
 
 static void metal_destroyShader(Metal_Device *device_ptr, Metal_Shader *shader_ptr)
@@ -803,6 +805,9 @@ static Opal_Result metal_deviceCreateSemaphore(Opal_Device this, const Opal_Sema
 	assert(semaphore);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	id<MTLDevice> metal_device = device_ptr->device;
 
 	id<MTLEvent> metal_event = nil;
@@ -812,18 +817,18 @@ static Opal_Result metal_deviceCreateSemaphore(Opal_Device this, const Opal_Sema
 	{
 		if (desc->flags & OPAL_SEMAPHORE_CREATION_FLAGS_HOST_OPERATIONS)
 		{
-			metal_shared_event = [device_ptr->device newSharedEvent];
+			metal_shared_event = [[device_ptr->device newSharedEvent] autorelease];
 			metal_event = metal_shared_event;
 		}
 		else
-			metal_event = [device_ptr->device newEvent];
+			metal_event = [[device_ptr->device newEvent] autorelease];
 
 		if (!metal_event)
 			return OPAL_METAL_ERROR;
 
 		if (desc->initial_value != 0)
 		{
-			id<MTLCommandQueue> metal_queue = [device_ptr->device newCommandQueue];
+			id<MTLCommandQueue> metal_queue = [[device_ptr->device newCommandQueue] autorelease];
 			if (!metal_queue)
 				return OPAL_METAL_ERROR;
 
@@ -832,8 +837,19 @@ static Opal_Result metal_deviceCreateSemaphore(Opal_Device this, const Opal_Sema
 				return OPAL_METAL_ERROR;
 
 			[metal_command_buffer encodeSignalEvent: metal_event value: desc->initial_value];
+
+			if (device_ptr->loss_token.cancelled)
+				return OPAL_DEVICE_LOST;
+
+			[metal_command_buffer addCompletedHandler: device_ptr->device_lost_handler];
 			[metal_command_buffer commit];
 			[metal_command_buffer waitUntilCompleted];
+
+			if (device_ptr->loss_token.cancelled)
+				return OPAL_DEVICE_LOST;
+
+			if (metal_command_buffer.status != MTLCommandBufferStatusCompleted)
+				return OPAL_METAL_ERROR;
 		}
 
 		[metal_event retain];
@@ -854,6 +870,9 @@ static Opal_Result metal_deviceCreateFence(Opal_Device this, Opal_Fence *fence)
 	assert(fence);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	id<MTLDevice> metal_device = device_ptr->device;
 
 	id<MTLFence> metal_fence = nil;
@@ -883,6 +902,9 @@ static Opal_Result metal_deviceCreateBuffer(Opal_Device this, const Opal_BufferD
 	assert(buffer);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	id<MTLDevice> metal_device = device_ptr->device;
 
 	id<MTLBuffer> metal_buffer = nil;
@@ -944,6 +966,9 @@ static Opal_Result metal_deviceCreateTexture(Opal_Device this, const Opal_Textur
 	assert(desc->type != OPAL_TEXTURE_TYPE_3D || desc->layer_count == 1);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	id<MTLDevice> metal_device = device_ptr->device;
 
 	id<MTLTexture> metal_texture = nil;
@@ -1013,6 +1038,9 @@ static Opal_Result metal_deviceCreateTextureView(Opal_Device this, const Opal_Te
 	assert(texture_view);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	id<MTLDevice> metal_device = device_ptr->device;
 
 	Metal_Texture *texture_ptr = (Metal_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)desc->texture);
@@ -1057,6 +1085,9 @@ static Opal_Result metal_deviceCreateSampler(Opal_Device this, const Opal_Sample
 	assert(desc->max_anisotropy == 1 || (desc->min_filter == OPAL_SAMPLER_FILTER_MODE_LINEAR && desc->mag_filter == OPAL_SAMPLER_FILTER_MODE_LINEAR && desc->mip_filter == OPAL_SAMPLER_FILTER_MODE_LINEAR));
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	id<MTLDevice> metal_device = device_ptr->device;
 
 	id<MTLSamplerState> metal_sampler = nil;
@@ -1101,6 +1132,9 @@ static Opal_Result metal_deviceCreateAccelerationStructure(Opal_Device this, con
 	assert(acceleration_structure);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	id<MTLDevice> metal_device = device_ptr->device;
 
 	id<MTLAccelerationStructure> metal_acceleration_structure = nil;
@@ -1145,7 +1179,10 @@ static Opal_Result metal_deviceCreateAccelerationStructure(Opal_Device this, con
 
 static Opal_Result metal_deviceCreateShaderBindingTable(Opal_Device this, Opal_RaytracePipeline pipeline, Opal_ShaderBindingTable *shader_binding_table)
 {
-	OPAL_UNUSED(this);
+	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	OPAL_UNUSED(pipeline);
 	OPAL_UNUSED(shader_binding_table);
 
@@ -1159,6 +1196,8 @@ static Opal_Result metal_deviceCreateCommandAllocator(Opal_Device this, Opal_Que
 	OPAL_UNUSED(command_allocator);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	Metal_Queue *queue_ptr = (Metal_Queue *)opal_poolGetElement(&device_ptr->queues, (Opal_PoolHandle)queue);
 	assert(queue_ptr);
@@ -1179,6 +1218,8 @@ static Opal_Result metal_deviceCreateCommandBuffer(Opal_Device this, Opal_Comman
 	assert(command_buffer);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	Metal_CommandAllocator *command_allocator_ptr = (Metal_CommandAllocator *)opal_poolGetElement(&device_ptr->command_allocators, (Opal_PoolHandle)command_allocator);
 	assert(command_allocator_ptr);
@@ -1203,6 +1244,8 @@ static Opal_Result metal_deviceCreateShader(Opal_Device this, const Opal_ShaderD
 	assert(shader);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	id<MTLLibrary> metal_library = nil;
 
@@ -1235,6 +1278,8 @@ static Opal_Result metal_deviceCreateDescriptorHeap(Opal_Device this, const Opal
 	assert(descriptor_heap);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	id<MTLBuffer> metal_buffer = nil;
 	Metal_Allocation allocation = {0};
@@ -1295,6 +1340,9 @@ static Opal_Result metal_deviceCreateDescriptorSetLayout(Opal_Device this, const
 	assert(descriptor_set_layout);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	id<MTLDevice> metal_device = device_ptr->device;
 
 	uint32_t num_entries = desc->num_entries;
@@ -1392,6 +1440,8 @@ static Opal_Result metal_deviceCreatePipelineLayout(Opal_Device this, const Opal
 	assert(pipeline_layout);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	Metal_PipelineLayout result = {0};
 
@@ -1433,6 +1483,8 @@ static Opal_Result metal_deviceCreateGraphicsPipeline(Opal_Device this, const Op
 	assert(pipeline);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	Metal_PipelineLayout *pipeline_layout_ptr = (Metal_PipelineLayout *)opal_poolGetElement(&device_ptr->pipeline_layouts, (Opal_PoolHandle)desc->pipeline_layout);
 	assert(pipeline_layout_ptr);
@@ -1602,7 +1654,10 @@ static Opal_Result metal_deviceCreateGraphicsPipeline(Opal_Device this, const Op
 
 static Opal_Result metal_deviceCreateMeshletPipeline(Opal_Device this, const Opal_MeshletPipelineDesc *desc, Opal_GraphicsPipeline *pipeline)
 {
-	OPAL_UNUSED(this);
+	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	OPAL_UNUSED(desc);
 	OPAL_UNUSED(pipeline);
 
@@ -1616,6 +1671,8 @@ static Opal_Result metal_deviceCreateComputePipeline(Opal_Device this, const Opa
 	assert(pipeline);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	Metal_PipelineLayout *pipeline_layout_ptr = (Metal_PipelineLayout *)opal_poolGetElement(&device_ptr->pipeline_layouts, (Opal_PoolHandle)desc->pipeline_layout);
 	assert(pipeline_layout_ptr);
@@ -1655,7 +1712,10 @@ static Opal_Result metal_deviceCreateComputePipeline(Opal_Device this, const Opa
 
 static Opal_Result metal_deviceCreateRaytracePipeline(Opal_Device this, const Opal_RaytracePipelineDesc *desc, Opal_RaytracePipeline *pipeline)
 {
-	OPAL_UNUSED(this);
+	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	OPAL_UNUSED(desc);
 	OPAL_UNUSED(pipeline);
 
@@ -1670,6 +1730,9 @@ static Opal_Result metal_deviceCreateSwapchain(Opal_Device this, const Opal_Swap
 	assert(swapchain);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	Metal_Instance *instance_ptr = device_ptr->instance;
 
 	CGColorSpaceRef metal_colorspace = nil;
@@ -2294,6 +2357,8 @@ static Opal_Result metal_deviceDestroy(Opal_Device this)
 		OPAL_UNUSED(result);
 
 		[ptr->device release];
+		[ptr->device_lost_handler release];
+		[ptr->loss_token release];
 	}
 
 	free(ptr);
@@ -2373,6 +2438,9 @@ static Opal_Result metal_deviceAllocateDescriptorSet(Opal_Device this, const Opa
 	assert(descriptor_set);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	id<MTLDevice> metal_device = device_ptr->device;
 
 	Metal_DescriptorSetLayout *descriptor_set_layout_ptr = (Metal_DescriptorSetLayout *)opal_poolGetElement(&device_ptr->descriptor_set_layouts, (Opal_PoolHandle)desc->layout);
@@ -2446,6 +2514,9 @@ static Opal_Result metal_deviceMapBuffer(Opal_Device this, Opal_Buffer buffer, v
 	assert(ptr);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	Metal_Buffer *buffer_ptr = (Metal_Buffer *)opal_poolGetElement(&device_ptr->buffers, (Opal_PoolHandle)buffer);
 	assert(buffer_ptr);
 
@@ -2656,6 +2727,8 @@ static Opal_Result metal_deviceBeginCommandBuffer(Opal_Device this, Opal_Command
 	assert(command_buffer);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	Metal_CommandBuffer *command_buffer_ptr = (Metal_CommandBuffer *)opal_poolGetElement(&device_ptr->command_buffers, (Opal_PoolHandle)command_buffer);
 	assert(command_buffer_ptr);
@@ -2715,6 +2788,8 @@ static Opal_Result metal_deviceQuerySemaphore(Opal_Device this, Opal_Semaphore s
 	assert(value);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	Metal_Semaphore *semaphore_ptr = (Metal_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)semaphore);
 	assert(semaphore_ptr);
@@ -2732,6 +2807,8 @@ static Opal_Result metal_deviceSignalSemaphore(Opal_Device this, Opal_Semaphore 
 	assert(semaphore);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	Metal_Semaphore *semaphore_ptr = (Metal_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)semaphore);
 	assert(semaphore_ptr);
@@ -2749,6 +2826,8 @@ static Opal_Result metal_deviceWaitSemaphore(Opal_Device this, Opal_Semaphore se
 	assert(semaphore);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	Metal_Semaphore *semaphore_ptr = (Metal_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)semaphore);
 	assert(semaphore_ptr);
@@ -2756,10 +2835,17 @@ static Opal_Result metal_deviceWaitSemaphore(Opal_Device this, Opal_Semaphore se
 	if (!semaphore_ptr->shared_event)
 		return OPAL_METAL_ERROR;
 
+	BOOL signaled;
 	@autoreleasepool
 	{
-		[semaphore_ptr->shared_event waitUntilSignaledValue: value timeoutMS: timeout_milliseconds];
+		signaled = [semaphore_ptr->shared_event waitUntilSignaledValue: value timeoutMS: timeout_milliseconds];
 	}
+
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
+	if (!signaled)
+		return OPAL_WAIT_TIMEOUT;
 
 	return OPAL_SUCCESS;
 }
@@ -2770,6 +2856,8 @@ static Opal_Result metal_deviceWaitQueue(Opal_Device this, Opal_Queue queue)
 	assert(queue);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	Metal_Queue *queue_ptr = (Metal_Queue *)opal_poolGetElement(&device_ptr->queues, (Opal_PoolHandle)queue);
 	assert(queue_ptr);
@@ -2777,9 +2865,17 @@ static Opal_Result metal_deviceWaitQueue(Opal_Device this, Opal_Queue queue)
 	@autoreleasepool
 	{
 		id<MTLCommandBuffer> wait_command_buffer = [queue_ptr->queue commandBufferWithUnretainedReferences];
+		assert(wait_command_buffer);
 
+		[wait_command_buffer addCompletedHandler: device_ptr->device_lost_handler];
 		[wait_command_buffer commit];
 		[wait_command_buffer waitUntilCompleted];
+
+		if (device_ptr->loss_token.cancelled)
+			return OPAL_DEVICE_LOST;
+
+		if (wait_command_buffer.status != MTLCommandBufferStatusCompleted)
+			return OPAL_METAL_ERROR;
 	}
 
 	return OPAL_SUCCESS;
@@ -2796,7 +2892,11 @@ static Opal_Result metal_deviceWaitIdle(Opal_Device this)
 		const Opal_Queue *queues = device_ptr->queue_handles[i];
 
 		for (uint32_t j = 0; j < queue_count; ++j)
-			metal_deviceWaitQueue(this, queues[j]);
+		{
+			Opal_Result result = metal_deviceWaitQueue(this, queues[j]);
+			if (result != OPAL_SUCCESS)
+				return result;
+		}
 	}
 
 	return OPAL_SUCCESS;
@@ -2809,6 +2909,8 @@ static Opal_Result metal_deviceSubmit(Opal_Device this, Opal_Queue queue, const 
 	assert(desc);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	Metal_Queue *queue_ptr = (Metal_Queue *)opal_poolGetElement(&device_ptr->queues, (Opal_PoolHandle)queue);
 	assert(queue_ptr);
@@ -2818,6 +2920,7 @@ static Opal_Result metal_deviceSubmit(Opal_Device this, Opal_Queue queue, const 
 		if (desc->num_wait_semaphores > 0 || desc->num_wait_swapchains > 0)
 		{
 			id<MTLCommandBuffer> wait_command_buffer = [queue_ptr->queue commandBufferWithUnretainedReferences];
+			assert(wait_command_buffer);
 
 			for (uint32_t i = 0; i < desc->num_wait_semaphores; ++i)
 			{
@@ -2837,6 +2940,7 @@ static Opal_Result metal_deviceSubmit(Opal_Device this, Opal_Queue queue, const 
 				// TODO: encode wait command
 			}
 
+			[wait_command_buffer addCompletedHandler: device_ptr->device_lost_handler];
 			[wait_command_buffer commit];
 		}
 
@@ -2847,6 +2951,7 @@ static Opal_Result metal_deviceSubmit(Opal_Device this, Opal_Queue queue, const 
 			assert(command_buffer_ptr->command_buffer);
 			assert(command_buffer_ptr->queue == queue);
 
+			[command_buffer_ptr->command_buffer addCompletedHandler: device_ptr->device_lost_handler];
 			[command_buffer_ptr->command_buffer commit];
 			[command_buffer_ptr->command_buffer release];
 			command_buffer_ptr->command_buffer = nil;
@@ -2855,6 +2960,7 @@ static Opal_Result metal_deviceSubmit(Opal_Device this, Opal_Queue queue, const 
 		if (desc->num_signal_semaphores > 0 || desc->num_signal_swapchains > 0)
 		{
 			id<MTLCommandBuffer> signal_command_buffer = [queue_ptr->queue commandBufferWithUnretainedReferences];
+			assert(signal_command_buffer);
 
 			for (uint32_t i = 0; i < desc->num_signal_semaphores; ++i)
 			{
@@ -2874,6 +2980,7 @@ static Opal_Result metal_deviceSubmit(Opal_Device this, Opal_Queue queue, const 
 				// TODO: encode signal command
 			}
 
+			[signal_command_buffer addCompletedHandler: device_ptr->device_lost_handler];
 			[signal_command_buffer commit];
 		}
 	}
@@ -2889,6 +2996,9 @@ static Opal_Result metal_deviceAcquire(Opal_Device this, Opal_Swapchain swapchai
 	assert(texture_view);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
+
 	Metal_Instance *instance_ptr = device_ptr->instance;
 
 	Metal_Swapchain *swapchain_ptr = (Metal_Swapchain *)opal_poolGetElement(&device_ptr->swapchains, (Opal_PoolHandle)swapchain);
@@ -2907,6 +3017,9 @@ static Opal_Result metal_deviceAcquire(Opal_Device this, Opal_Swapchain swapchai
 	@autoreleasepool
 	{
 		id<CAMetalDrawable> drawable = [surface_ptr->layer nextDrawable];
+		if (device_ptr->loss_token.cancelled)
+			return OPAL_DEVICE_LOST;
+
 		if (!drawable)
 			return OPAL_WAIT_TIMEOUT;
 
@@ -2947,6 +3060,8 @@ static Opal_Result metal_devicePresent(Opal_Device this, Opal_Swapchain swapchai
 	assert(swapchain);
 
 	Metal_Device *device_ptr = (Metal_Device *)this;
+	if (device_ptr->loss_token.cancelled)
+		return OPAL_DEVICE_LOST;
 
 	Metal_Swapchain *swapchain_ptr = (Metal_Swapchain *)opal_poolGetElement(&device_ptr->swapchains, (Opal_PoolHandle)swapchain);
 	assert(swapchain_ptr);
@@ -2961,6 +3076,7 @@ static Opal_Result metal_devicePresent(Opal_Device this, Opal_Swapchain swapchai
 			return OPAL_METAL_ERROR;
 
 		[present_command_buffer presentDrawable: swapchain_ptr->current_drawable];
+		[present_command_buffer addCompletedHandler: device_ptr->device_lost_handler];
 		[present_command_buffer commit];
 
 		[swapchain_ptr->current_drawable release];
@@ -4397,11 +4513,11 @@ Opal_Result metal_deviceInitialize(Metal_Device *device_ptr, Metal_Instance *ins
 	opal_poolInitialize(&device_ptr->compute_pipelines, sizeof(Metal_ComputePipeline), 32);
 	opal_poolInitialize(&device_ptr->swapchains, sizeof(Metal_Swapchain), 32);
 
-	// queues
-	const Metal_DeviceEnginesInfo *engines_info = &device_ptr->device_engines_info;
-
 	@autoreleasepool
 	{
+		// queues
+		const Metal_DeviceEnginesInfo *engines_info = &device_ptr->device_engines_info;
+
 		for (uint32_t i = 0; i < OPAL_DEVICE_ENGINE_TYPE_ENUM_MAX; ++i)
 		{
 			uint32_t queue_count = engines_info->queue_counts[i];
@@ -4421,6 +4537,21 @@ Opal_Result metal_deviceInitialize(Metal_Device *device_ptr, Metal_Instance *ins
 
 			device_ptr->queue_handles[i] = queue_handles;
 		}
+
+		// loss token
+		NSProgress *loss_token = [[NSProgress alloc] initWithParent: nil userInfo: nil];
+		assert(loss_token);
+
+		device_ptr->loss_token = loss_token;
+
+		// lost handler
+		device_ptr->device_lost_handler = [^(id<MTLCommandBuffer> buffer)
+		{
+			if (buffer.error.code == MTLCommandBufferErrorAccessRevoked)
+				[loss_token cancel];
+		} copy];
+
+		assert(device_ptr->device_lost_handler);
 	}
 
 	return OPAL_SUCCESS;

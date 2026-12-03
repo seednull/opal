@@ -83,9 +83,37 @@ static void directx12_flushDebugMessages(DirectX12_Device *device_ptr)
 	ID3D12InfoQueue_ClearStoredMessages(device_ptr->info_queue);
 }
 
+static Opal_Result directx12_checkResult(DirectX12_Device *device_ptr, HRESULT hr)
+{
+	assert(device_ptr);
+
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
+	if (FAILED(ID3D12Device_GetDeviceRemovedReason(device_ptr->device)))
+	{
+		device_ptr->lost = 1;
+		return OPAL_DEVICE_LOST;
+	}
+
+	if (SUCCEEDED(hr))
+		return OPAL_SUCCESS;
+
+	if (hr == E_OUTOFMEMORY)
+		return OPAL_NO_MEMORY;
+
+	return OPAL_DIRECTX12_ERROR;
+}
+
 static Opal_Result directx12_deviceAllocateMemory(DirectX12_Device *device_ptr, const DirectX12_AllocationDesc *desc, DirectX12_Allocation *allocation)
 {
 	assert(device_ptr);
+	assert(desc);
+	assert(desc->size > 0);
+	assert(allocation);
+
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DirectX12_Allocator *allocator = &device_ptr->allocator;
 
@@ -117,6 +145,9 @@ static Opal_Result directx12_deviceAllocateMemory(DirectX12_Device *device_ptr, 
 
 	if (opal_result == OPAL_NO_MEMORY)
 		opal_result = directx12_allocatorAllocateMemory(device_ptr, desc, 1, allocation);
+
+	if (opal_result == OPAL_NO_MEMORY)
+		return directx12_checkResult(device_ptr, E_OUTOFMEMORY);
 
 	return opal_result;
 }
@@ -151,7 +182,7 @@ static Opal_Result directx12_createBuffer(DirectX12_Device *device_ptr, const D3
 	if (!SUCCEEDED(hr))
 	{
 		directx12_allocatorFreeMemory(device_ptr, *allocation);
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 	}
 
 	return OPAL_SUCCESS;
@@ -742,12 +773,15 @@ static Opal_Result directx12_deviceGetAccelerationStructurePrebuildInfo(Opal_Dev
 	assert(info);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	ID3D12Device *d3d12_device = device_ptr->device;
 
 	ID3D12Device5 *d3d12_device5 = NULL;
 	HRESULT hr = ID3D12Device_QueryInterface(d3d12_device, &IID_ID3D12Device5, &d3d12_device5);
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {0};
 	inputs.Type = directx12_helperToAccelerationStructureType(desc->type);
@@ -827,6 +861,8 @@ static Opal_Result directx12_deviceGetBufferTextureLayout(Opal_Device this, Opal
 	assert(size.depth == 1 || layer_count == 1);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DXGI_FORMAT dxgi_format = directx12_helperToDXGITextureFormat(format);
 	if (dxgi_format == DXGI_FORMAT_UNKNOWN)
@@ -851,7 +887,7 @@ static Opal_Result directx12_deviceGetBufferTextureLayout(Opal_Device this, Opal
 
 	ID3D12Device_GetCopyableFootprints(device_ptr->device, &texture_info, plane, 1, 0, &footprint, &num_rows, NULL, &total_size);
 	if (total_size == UINT64_MAX)
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, E_FAIL);
 
 	uint64_t slice_size = (uint64_t)footprint.Footprint.RowPitch * num_rows;
 	if (layer_count > 1)
@@ -993,6 +1029,9 @@ static Opal_Result directx12_deviceCreateSemaphore(Opal_Device this, const Opal_
 	assert(semaphore);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	ID3D12Device *d3d12_device = device_ptr->device;
 
 	ID3D12Fence *d3d12_fence = NULL;
@@ -1000,7 +1039,7 @@ static Opal_Result directx12_deviceCreateSemaphore(Opal_Device this, const Opal_
 	D3D12_FENCE_FLAGS flags = D3D12_FENCE_FLAG_NONE;
 	HRESULT hr = ID3D12Device_CreateFence(d3d12_device, desc->initial_value, flags, &IID_ID3D12Fence, &d3d12_fence);
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	DirectX12_Semaphore result = {0};
 	result.fence = d3d12_fence;
@@ -1016,6 +1055,8 @@ static Opal_Result directx12_deviceCreateFence(Opal_Device this, Opal_Fence *fen
 	assert(fence);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DirectX12_Fence result = {0};
 
@@ -1030,6 +1071,8 @@ static Opal_Result directx12_deviceCreateBuffer(Opal_Device this, const Opal_Buf
 	assert(buffer);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	ID3D12Resource *d3d12_buffer = NULL;
 	DirectX12_Allocation allocation = {0};
@@ -1072,6 +1115,9 @@ static Opal_Result directx12_deviceCreateTexture(Opal_Device this, const Opal_Te
 	assert(desc->type != OPAL_TEXTURE_TYPE_3D || desc->layer_count == 1);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	ID3D12Device *d3d12_device = device_ptr->device;
 
 	ID3D12Resource *d3d12_texture = NULL;
@@ -1117,7 +1163,7 @@ static Opal_Result directx12_deviceCreateTexture(Opal_Device this, const Opal_Te
 	if (!SUCCEEDED(hr))
 	{
 		directx12_allocatorFreeMemory(device_ptr, allocation);
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 	}
 
 	// create opal struct
@@ -1145,6 +1191,9 @@ static Opal_Result directx12_deviceCreateTextureView(Opal_Device this, const Opa
 	assert(texture_view);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	DirectX12_Texture *texture_ptr = (DirectX12_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)desc->texture);
 	assert(texture_ptr);
 	assert(texture_ptr->swapchain_texture == FALSE);
@@ -1356,6 +1405,8 @@ static Opal_Result directx12_deviceCreateSampler(Opal_Device this, const Opal_Sa
 	assert(desc->max_anisotropy == 1 || (desc->min_filter == OPAL_SAMPLER_FILTER_MODE_LINEAR && desc->mag_filter == OPAL_SAMPLER_FILTER_MODE_LINEAR && desc->mip_filter == OPAL_SAMPLER_FILTER_MODE_LINEAR));
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	// create opal struct
 	DirectX12_Sampler result = {0};
@@ -1381,6 +1432,8 @@ static Opal_Result directx12_deviceCreateAccelerationStructure(Opal_Device this,
 	assert(acceleration_structure);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	ID3D12Resource *d3d12_buffer = NULL;
 	DirectX12_Allocation allocation = {0};
@@ -1420,6 +1473,8 @@ static Opal_Result directx12_deviceCreateShaderBindingTable(Opal_Device this, Op
 	assert(shader_binding_table);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DirectX12_ShaderBindingTable result = {0};
 	result.pipeline = pipeline;
@@ -1435,6 +1490,9 @@ static Opal_Result directx12_deviceCreateCommandAllocator(Opal_Device this, Opal
 	assert(command_allocator);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	ID3D12Device *d3d12_device = device_ptr->device;
 
 	DirectX12_Queue *queue_ptr = (DirectX12_Queue *)opal_poolGetElement(&device_ptr->queues, (Opal_PoolHandle)queue);
@@ -1445,7 +1503,7 @@ static Opal_Result directx12_deviceCreateCommandAllocator(Opal_Device this, Opal
 
 	HRESULT hr = ID3D12Device_CreateCommandAllocator(d3d12_device, queue_ptr->type, &IID_ID3D12CommandAllocator, &result.allocator);
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	*command_allocator = (Opal_CommandAllocator)opal_poolAddElement(&device_ptr->command_allocators, &result);
 	return OPAL_SUCCESS;
@@ -1458,6 +1516,9 @@ static Opal_Result directx12_deviceCreateCommandBuffer(Opal_Device this, Opal_Co
 	assert(command_buffer);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	ID3D12Device *d3d12_device = device_ptr->device;
 
 	DirectX12_CommandAllocator *command_allocator_ptr = (DirectX12_CommandAllocator *)opal_poolGetElement(&device_ptr->command_allocators, (Opal_PoolHandle)command_allocator);
@@ -1469,13 +1530,13 @@ static Opal_Result directx12_deviceCreateCommandBuffer(Opal_Device this, Opal_Co
 	ID3D12GraphicsCommandList6 *d3d12_command_list = NULL;
 	HRESULT hr = ID3D12Device_CreateCommandList(d3d12_device, 0, command_allocator_ptr->type, d3d12_command_allocator, NULL, &IID_ID3D12GraphicsCommandList6, &d3d12_command_list);
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	hr = ID3D12GraphicsCommandList6_Close(d3d12_command_list);
 	if (!SUCCEEDED(hr))
 	{
 		ID3D12GraphicsCommandList6_Release(d3d12_command_list);
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 	}
 
 	DirectX12_CommandBuffer result = {0};
@@ -1497,6 +1558,8 @@ static Opal_Result directx12_deviceCreateShader(Opal_Device this, const Opal_Sha
 	assert(desc->type == OPAL_SHADER_SOURCE_TYPE_DXIL_BINARY);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DirectX12_Shader result = {0};
 	result.data = malloc(desc->size);
@@ -1515,11 +1578,12 @@ static Opal_Result directx12_deviceCreateDescriptorHeap(Opal_Device this, const 
 	assert(descriptor_heap);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	ID3D12Device *d3d12_device = device_ptr->device;
 
 	DirectX12_DescriptorHeap result = {0};
-
-	uint32_t num_fails = 0;
 
 	if (desc->num_resource_descriptors > 0)
 	{
@@ -1530,7 +1594,7 @@ static Opal_Result directx12_deviceCreateDescriptorHeap(Opal_Device this, const 
 
 		HRESULT hr = ID3D12Device_CreateDescriptorHeap(d3d12_device, &heap_info, &IID_ID3D12DescriptorHeap, &result.resource_memory);
 		if (!SUCCEEDED(hr))
-			num_fails++;
+			return directx12_checkResult(device_ptr, hr);
 
 		Opal_Result opal_result = opal_heapInitialize(&result.resource_heap, desc->num_resource_descriptors, desc->num_resource_descriptors);
 		OPAL_UNUSED(opal_result);
@@ -1545,16 +1609,13 @@ static Opal_Result directx12_deviceCreateDescriptorHeap(Opal_Device this, const 
 
 		HRESULT hr = ID3D12Device_CreateDescriptorHeap(d3d12_device, &heap_info, &IID_ID3D12DescriptorHeap, &result.sampler_memory);
 		if (!SUCCEEDED(hr))
-			num_fails++;
+		{
+			directx12_destroyDescriptorHeap(device_ptr, &result);
+			return directx12_checkResult(device_ptr, hr);
+		}
 
 		Opal_Result opal_result = opal_heapInitialize(&result.sampler_heap, desc->num_sampler_descriptors, desc->num_sampler_descriptors);
 		OPAL_UNUSED(opal_result);
-	}
-
-	if (num_fails > 0)
-	{
-		directx12_destroyDescriptorHeap(device_ptr, &result);
-		return OPAL_DIRECTX12_ERROR;
 	}
 
 	*descriptor_heap = (Opal_DescriptorHeap)opal_poolAddElement(&device_ptr->descriptor_heaps, &result);
@@ -1570,6 +1631,8 @@ static Opal_Result directx12_deviceCreateDescriptorSetLayout(Opal_Device this, c
 	assert(descriptor_set_layout);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DirectX12_DescriptorSetLayout result = {0};
 	result.flags = desc->flags;
@@ -1729,6 +1792,9 @@ static Opal_Result directx12_deviceCreatePipelineLayout(Opal_Device this, const 
 	assert(pipeline_layout);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	ID3D12Device *d3d12_device = device_ptr->device;
 
 	uint32_t num_descriptor_set_layouts = desc->num_descriptor_set_layouts;
@@ -1924,7 +1990,7 @@ static Opal_Result directx12_deviceCreatePipelineLayout(Opal_Device this, const 
 	if (!SUCCEEDED(hr))
 	{
 		free(layout_table_offsets);
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 	}
 
 	const void *data = ID3D10Blob_GetBufferPointer(blob);
@@ -1938,7 +2004,7 @@ static Opal_Result directx12_deviceCreatePipelineLayout(Opal_Device this, const 
 	if (!SUCCEEDED(hr))
 	{
 		free(layout_table_offsets);
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 	}
 
 	DirectX12_PipelineLayout result = {0};
@@ -1964,6 +2030,9 @@ static Opal_Result directx12_deviceCreateGraphicsPipeline(Opal_Device this, cons
 	assert(pipeline);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	ID3D12Device *d3d12_device = device_ptr->device;
 
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC pipeline_info = {0};
@@ -2096,7 +2165,7 @@ static Opal_Result directx12_deviceCreateGraphicsPipeline(Opal_Device this, cons
 	ID3D12PipelineState *d3d12_pipeline_state = NULL;
 	HRESULT hr = ID3D12Device_CreateGraphicsPipelineState(d3d12_device, &pipeline_info, &IID_ID3D12PipelineState, &d3d12_pipeline_state);
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	DirectX12_GraphicsPipeline result = {0};
 	result.pipeline_state = d3d12_pipeline_state;
@@ -2113,6 +2182,9 @@ static Opal_Result directx12_deviceCreateMeshletPipeline(Opal_Device this, const
 	assert(pipeline);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	ID3D12Device *d3d12_device = device_ptr->device;
 
 	DirectX12_PipelineLayout *pipeline_layout_ptr = (DirectX12_PipelineLayout *)opal_poolGetElement(&device_ptr->pipeline_layouts, (Opal_PoolHandle)desc->pipeline_layout);
@@ -2121,7 +2193,7 @@ static Opal_Result directx12_deviceCreateMeshletPipeline(Opal_Device this, const
 	ID3D12Device2 *d3d12_device2 = NULL;
 	HRESULT hr = ID3D12Device_QueryInterface(d3d12_device, &IID_ID3D12Device2, &d3d12_device2);
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	// shaders
 	Opal_Shader shaders[3] =
@@ -2263,7 +2335,7 @@ static Opal_Result directx12_deviceCreateMeshletPipeline(Opal_Device this, const
 	ID3D12Device2_Release(d3d12_device2);
 
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	DirectX12_GraphicsPipeline result = {0};
 	result.pipeline_state = d3d12_pipeline_state;
@@ -2280,6 +2352,9 @@ static Opal_Result directx12_deviceCreateComputePipeline(Opal_Device this, const
 	assert(pipeline);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	ID3D12Device *d3d12_device = device_ptr->device;
 
 	DirectX12_PipelineLayout *pipeline_layout_ptr = (DirectX12_PipelineLayout *)opal_poolGetElement(&device_ptr->pipeline_layouts, (Opal_PoolHandle)desc->pipeline_layout);
@@ -2296,7 +2371,7 @@ static Opal_Result directx12_deviceCreateComputePipeline(Opal_Device this, const
 	ID3D12PipelineState *d3d12_pipeline_state = NULL;
 	HRESULT hr = ID3D12Device_CreateComputePipelineState(d3d12_device, &pipeline_info, &IID_ID3D12PipelineState, &d3d12_pipeline_state);
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	DirectX12_ComputePipeline result = {0};
 	result.pipeline_state = d3d12_pipeline_state;
@@ -2312,6 +2387,9 @@ static Opal_Result directx12_deviceCreateRaytracePipeline(Opal_Device this, cons
 	assert(pipeline);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	ID3D12Device *d3d12_device = device_ptr->device;
 
 	DirectX12_PipelineLayout *pipeline_layout_ptr = (DirectX12_PipelineLayout *)opal_poolGetElement(&device_ptr->pipeline_layouts, (Opal_PoolHandle)desc->pipeline_layout);
@@ -2597,21 +2675,21 @@ static Opal_Result directx12_deviceCreateRaytracePipeline(Opal_Device this, cons
 	ID3D12Device5 *d3d12_device5 = NULL;
 	HRESULT hr = ID3D12Device_QueryInterface(d3d12_device, &IID_ID3D12Device5, &d3d12_device5);
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	ID3D12StateObject *d3d12_state_object = NULL;
 	hr = ID3D12Device5_CreateStateObject(d3d12_device5, &pso_desc, &IID_ID3D12StateObject, &d3d12_state_object);
 	ID3D12Device5_Release(d3d12_device5);
 
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	ID3D12StateObjectProperties *d3d12_state_properties = NULL;
 	hr = ID3D12StateObject_QueryInterface(d3d12_state_object, &IID_ID3D12StateObjectProperties, &d3d12_state_properties);
 	if (!SUCCEEDED(hr))
 	{
 		ID3D12StateObject_Release(d3d12_state_object);
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 	}
 
 	uint8_t *handles = (uint8_t *)malloc((desc->num_raygen_functions + desc->num_miss_functions + desc->num_intersection_functions) * D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES);
@@ -2672,6 +2750,9 @@ static Opal_Result directx12_deviceCreateSwapchain(Opal_Device this, const Opal_
 	assert(swapchain);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	DirectX12_Instance *instance_ptr = device_ptr->instance;
 
 	IDXGIFactory2 *d3d12_factory = instance_ptr->factory;
@@ -2735,7 +2816,7 @@ static Opal_Result directx12_deviceCreateSwapchain(Opal_Device this, const Opal_
 		if (!SUCCEEDED(hr))
 		{
 			IDXGISwapChain3_Release(old_d3d12_swapchain);
-			return OPAL_DIRECTX12_ERROR;
+			return directx12_checkResult(device_ptr, hr);
 		}
 
 		d3d12_swapchain3 = old_d3d12_swapchain;
@@ -2757,13 +2838,13 @@ static Opal_Result directx12_deviceCreateSwapchain(Opal_Device this, const Opal_
 		IDXGISwapChain1 *d3d12_swapchain1 = NULL;
 		hr = IDXGIFactory2_CreateSwapChainForHwnd(d3d12_factory, (IUnknown *)queue_ptr->queue, surface_ptr->handle, &swapchain_info, NULL, NULL, &d3d12_swapchain1);
 		if (!SUCCEEDED(hr))
-			return OPAL_DIRECTX12_ERROR;
+			return directx12_checkResult(device_ptr, hr);
 
 		hr = IDXGISwapChain1_QueryInterface(d3d12_swapchain1, &IID_IDXGISwapChain3, &d3d12_swapchain3);
 		IDXGISwapChain1_Release(d3d12_swapchain1);
 
 		if (!SUCCEEDED(hr))
-			return OPAL_DIRECTX12_ERROR;
+			return directx12_checkResult(device_ptr, hr);
 	}
 
 	DXGI_COLOR_SPACE_TYPE color_space = directx12_helperToDXGIColorSpace(desc->format.color_space);
@@ -2773,7 +2854,7 @@ static Opal_Result directx12_deviceCreateSwapchain(Opal_Device this, const Opal_
 	if (!SUCCEEDED(hr))
 	{
 		IDXGISwapChain3_Release(d3d12_swapchain3);
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 	}
 
 	if (color_space_support == 0)
@@ -2786,7 +2867,7 @@ static Opal_Result directx12_deviceCreateSwapchain(Opal_Device this, const Opal_
 	if (!SUCCEEDED(hr))
 	{
 		IDXGISwapChain3_Release(d3d12_swapchain3);
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 	}
 
 	Opal_Texture *textures = (Opal_Texture *)malloc(sizeof(Opal_Texture) * num_textures);
@@ -2872,7 +2953,7 @@ static Opal_Result directx12_deviceCreateSwapchain(Opal_Device this, const Opal_
 		free(textures);
 		free(texture_views);
 		IDXGISwapChain3_Release(d3d12_swapchain3);
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 	}
 
 	// create opal struct
@@ -3526,6 +3607,8 @@ static Opal_Result directx12_deviceBuildShaderBindingTable(Opal_Device this, Opa
 	assert(desc);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 	
 	uint32_t handle_size = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES;
 	uint32_t handle_alignment = D3D12_RAYTRACING_SHADER_RECORD_BYTE_ALIGNMENT;
@@ -3580,7 +3663,7 @@ static Opal_Result directx12_deviceBuildShaderBindingTable(Opal_Device this, Opa
 			directx12_allocatorFreeMemory(device_ptr, shader_binding_table_ptr->allocation);
 
 			shader_binding_table_ptr->buffer = NULL;
-			return OPAL_DIRECTX12_ERROR;
+			return directx12_checkResult(device_ptr, hr);
 		}
 
 		shader_binding_table_ptr->address = ID3D12Resource_GetGPUVirtualAddress(shader_binding_table_ptr->buffer);
@@ -3683,13 +3766,15 @@ static Opal_Result directx12_deviceResetCommandAllocator(Opal_Device this, Opal_
 	assert(command_allocator);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DirectX12_CommandAllocator *command_allocator_ptr = (DirectX12_CommandAllocator *)opal_poolGetElement(&device_ptr->command_allocators, (Opal_PoolHandle)command_allocator);
 	assert(command_allocator_ptr);
 
 	HRESULT hr = ID3D12CommandAllocator_Reset(command_allocator_ptr->allocator);
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	// FIXME: reset all related command allocators
 
@@ -3703,6 +3788,8 @@ static Opal_Result directx12_deviceAllocateDescriptorSet(Opal_Device this, const
 	assert(descriptor_set);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DirectX12_DescriptorSetLayout *descriptor_set_layout_ptr = (DirectX12_DescriptorSetLayout *)opal_poolGetElement(&device_ptr->descriptor_set_layouts, (Opal_PoolHandle)desc->layout);
 	assert(descriptor_set_layout_ptr);
@@ -3802,12 +3889,15 @@ static Opal_Result directx12_deviceMapBuffer(Opal_Device this, Opal_Buffer buffe
 	assert(ptr);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	DirectX12_Buffer *buffer_ptr = (DirectX12_Buffer *)opal_poolGetElement(&device_ptr->buffers, (Opal_PoolHandle)buffer);
 	assert(buffer_ptr);
 
 	HRESULT hr = ID3D12Resource_Map(buffer_ptr->buffer, 0, NULL, ptr);
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	return OPAL_SUCCESS;
 }
@@ -3853,6 +3943,8 @@ static Opal_Result directx12_deviceUpdateDescriptorSet(Opal_Device this, Opal_De
 	assert(descriptor_set);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DirectX12_DescriptorSet *descriptor_set_ptr = (DirectX12_DescriptorSet *)opal_poolGetElement(&device_ptr->descriptor_sets, (Opal_PoolHandle)descriptor_set);
 	assert(descriptor_set_ptr);
@@ -4104,6 +4196,8 @@ static Opal_Result directx12_deviceBeginCommandBuffer(Opal_Device this, Opal_Com
 	assert(command_buffer);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DirectX12_CommandBuffer *command_buffer_ptr = (DirectX12_CommandBuffer *)opal_poolGetElement(&device_ptr->command_buffers, (Opal_PoolHandle)command_buffer);
 	assert(command_buffer_ptr);
@@ -4116,7 +4210,7 @@ static Opal_Result directx12_deviceBeginCommandBuffer(Opal_Device this, Opal_Com
 
 	HRESULT hr = ID3D12GraphicsCommandList6_Reset(command_buffer_ptr->list, command_allocator_ptr->allocator, NULL);
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	command_buffer_ptr->recording = 1;
 	command_buffer_ptr->pipeline_layout = OPAL_NULL_HANDLE;
@@ -4129,6 +4223,8 @@ static Opal_Result directx12_deviceEndCommandBuffer(Opal_Device this, Opal_Comma
 	assert(command_buffer);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DirectX12_CommandBuffer *command_buffer_ptr = (DirectX12_CommandBuffer *)opal_poolGetElement(&device_ptr->command_buffers, (Opal_PoolHandle)command_buffer);
 	assert(command_buffer_ptr);
@@ -4138,7 +4234,7 @@ static Opal_Result directx12_deviceEndCommandBuffer(Opal_Device this, Opal_Comma
 
 	HRESULT hr = ID3D12GraphicsCommandList6_Close(command_buffer_ptr->list);
 	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+		return directx12_checkResult(device_ptr, hr);
 
 	command_buffer_ptr->recording = 0;
 	command_buffer_ptr->pipeline_layout = OPAL_NULL_HANDLE;
@@ -4156,7 +4252,11 @@ static Opal_Result directx12_deviceQuerySemaphore(Opal_Device this, Opal_Semapho
 	DirectX12_Semaphore *semaphore_ptr = (DirectX12_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)semaphore);
 	assert(semaphore_ptr);
 
-	*value = ID3D12Fence_GetCompletedValue(semaphore_ptr->fence);
+	uint64_t completed = ID3D12Fence_GetCompletedValue(semaphore_ptr->fence);
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
+	*value = completed;
 	return OPAL_SUCCESS;
 }
 
@@ -4170,9 +4270,12 @@ static Opal_Result directx12_deviceSignalSemaphore(Opal_Device this, Opal_Semaph
 	DirectX12_Semaphore *semaphore_ptr = (DirectX12_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)semaphore);
 	assert(semaphore_ptr);
 
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	HRESULT hr = ID3D12Fence_Signal(semaphore_ptr->fence, value);
-	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+	if (FAILED(hr))
+		return directx12_checkResult(device_ptr, hr);
 
 	return OPAL_SUCCESS;
 }
@@ -4187,15 +4290,24 @@ static Opal_Result directx12_deviceWaitSemaphore(Opal_Device this, Opal_Semaphor
 	DirectX12_Semaphore *semaphore_ptr = (DirectX12_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)semaphore);
 	assert(semaphore_ptr);
 
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	if (value == 0)
 		return OPAL_SUCCESS;
 
-	ID3D12Fence_SetEventOnCompletion(semaphore_ptr->fence, value, semaphore_ptr->event);
-	HRESULT hr = WaitForSingleObjectEx(semaphore_ptr->event, (DWORD)timeout_milliseconds, FALSE);
-	if (hr == WAIT_TIMEOUT)
+	HRESULT hr = ID3D12Fence_SetEventOnCompletion(semaphore_ptr->fence, value, semaphore_ptr->event);
+	if (FAILED(hr))
+		return directx12_checkResult(device_ptr, hr);
+
+	DWORD wait = WaitForSingleObjectEx(semaphore_ptr->event, (DWORD)timeout_milliseconds, FALSE);
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
+	if (wait == WAIT_TIMEOUT)
 		return OPAL_WAIT_TIMEOUT;
 
-	if (!SUCCEEDED(hr))
+	if (wait == WAIT_FAILED)
 		return OPAL_DIRECTX12_ERROR;
 
 	return OPAL_SUCCESS;
@@ -4211,10 +4323,26 @@ static Opal_Result directx12_deviceWaitQueue(Opal_Device this, Opal_Queue queue)
 	DirectX12_Queue *queue_ptr = (DirectX12_Queue *)opal_poolGetElement(&device_ptr->queues, (Opal_PoolHandle)queue);
 	assert(queue_ptr);
 
-	queue_ptr->wanted_value++;
-	ID3D12CommandQueue_Signal(queue_ptr->queue, queue_ptr->fence, queue_ptr->wanted_value);
-	ID3D12Fence_SetEventOnCompletion(queue_ptr->fence, queue_ptr->wanted_value, queue_ptr->event);
-	WaitForSingleObjectEx(queue_ptr->event, INFINITE, FALSE);
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
+	UINT64 value = queue_ptr->wanted_value + 1;
+	HRESULT hr = ID3D12CommandQueue_Signal(queue_ptr->queue, queue_ptr->fence, value);
+	if (FAILED(hr))
+		return directx12_checkResult(device_ptr, hr);
+
+	queue_ptr->wanted_value = value;
+
+	hr = ID3D12Fence_SetEventOnCompletion(queue_ptr->fence, value, queue_ptr->event);
+	if (FAILED(hr))
+		return directx12_checkResult(device_ptr, hr);
+
+	DWORD wait = WaitForSingleObjectEx(queue_ptr->event, INFINITE, FALSE);
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
+	if (wait == WAIT_FAILED)
+		return OPAL_DIRECTX12_ERROR;
 
 	return OPAL_SUCCESS;
 }
@@ -4230,7 +4358,11 @@ static Opal_Result directx12_deviceWaitIdle(Opal_Device this)
 		const Opal_Queue *queues = device_ptr->queue_handles[i];
 
 		for (uint32_t j = 0; j < queue_count; ++j)
-			directx12_deviceWaitQueue(this, queues[j]);
+		{
+			Opal_Result result = directx12_deviceWaitQueue(this, queues[j]);
+			if (result != OPAL_SUCCESS)
+				return result;
+		}
 	}
 
 	return OPAL_SUCCESS;
@@ -4250,12 +4382,17 @@ static Opal_Result directx12_deviceSubmit(Opal_Device this, Opal_Queue queue, co
 	// NOTE: it seems that IDXGISwapChain is internally synchronized,
 	//       so no need to emulate it via waiting or signaling fences
 
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
+
 	for (uint32_t i = 0; i < desc->num_wait_semaphores; ++i)
 	{
 		DirectX12_Semaphore *semaphore_ptr = (DirectX12_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)desc->wait_semaphores[i]);
 		assert(semaphore_ptr);
 
-		ID3D12CommandQueue_Wait(queue_ptr->queue, semaphore_ptr->fence, desc->wait_values[i]);
+		HRESULT hr = ID3D12CommandQueue_Wait(queue_ptr->queue, semaphore_ptr->fence, desc->wait_values[i]);
+		if (FAILED(hr))
+			return directx12_checkResult(device_ptr, hr);
 	}
 
 	if (desc->num_command_buffers > 0)
@@ -4280,11 +4417,13 @@ static Opal_Result directx12_deviceSubmit(Opal_Device this, Opal_Queue queue, co
 		DirectX12_Semaphore *semaphore_ptr = (DirectX12_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)desc->signal_semaphores[i]);
 		assert(semaphore_ptr);
 
-		ID3D12CommandQueue_Signal(queue_ptr->queue, semaphore_ptr->fence, desc->signal_values[i]);
+		HRESULT hr = ID3D12CommandQueue_Signal(queue_ptr->queue, semaphore_ptr->fence, desc->signal_values[i]);
+		if (FAILED(hr))
+			return directx12_checkResult(device_ptr, hr);
 	}
 
 	directx12_flushDebugMessages(device_ptr);
-	return OPAL_SUCCESS;
+	return directx12_checkResult(device_ptr, S_OK);
 }
 
 static Opal_Result directx12_deviceAcquire(Opal_Device this, Opal_Swapchain swapchain, Opal_Texture *texture, Opal_TextureView *texture_view)
@@ -4295,6 +4434,8 @@ static Opal_Result directx12_deviceAcquire(Opal_Device this, Opal_Swapchain swap
 	assert(texture_view);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DirectX12_Swapchain *swapchain_ptr = (DirectX12_Swapchain *)opal_poolGetElement(&device_ptr->swapchains, (Opal_PoolHandle)swapchain);
 	assert(swapchain_ptr);
@@ -4311,6 +4452,8 @@ static Opal_Result directx12_devicePresent(Opal_Device this, Opal_Swapchain swap
 	assert(swapchain);
 
 	DirectX12_Device *device_ptr = (DirectX12_Device *)this;
+	if (directx12_checkResult(device_ptr, S_OK) == OPAL_DEVICE_LOST)
+		return OPAL_DEVICE_LOST;
 
 	DirectX12_Swapchain *swapchain_ptr = (DirectX12_Swapchain *)opal_poolGetElement(&device_ptr->swapchains, (Opal_PoolHandle)swapchain);
 	assert(swapchain_ptr);
@@ -4322,8 +4465,8 @@ static Opal_Result directx12_devicePresent(Opal_Device this, Opal_Swapchain swap
 	HRESULT hr = IDXGISwapChain3_Present(swapchain_ptr->swapchain, sync_interval, swapchain_ptr->present_flags);
 	directx12_flushDebugMessages(device_ptr);
 
-	if (!SUCCEEDED(hr))
-		return OPAL_DIRECTX12_ERROR;
+	if (FAILED(hr))
+		return directx12_checkResult(device_ptr, hr);
 
 	swapchain_ptr->current_index = IDXGISwapChain3_GetCurrentBackBufferIndex(swapchain_ptr->swapchain);
 
@@ -5649,6 +5792,7 @@ Opal_Result directx12_deviceInitialize(DirectX12_Device *device_ptr, DirectX12_I
 	device_ptr->instance = instance_ptr;
 	device_ptr->adapter = adapter;
 	device_ptr->device = device;
+	device_ptr->lost = 0;
 	device_ptr->info_queue = NULL;
 	device_ptr->info_queue1 = NULL;
 	device_ptr->info_queue1_cookie = 0;

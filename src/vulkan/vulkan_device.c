@@ -49,6 +49,35 @@ static int vulkan_compareBindings(const void *b0, const void *b1)
 	return (binding0 > binding1) - (binding0 < binding1);
 }
 
+static Opal_Result vulkan_checkResult(Vulkan_Device *device_ptr, VkResult result)
+{
+	assert(device_ptr);
+
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
+	switch (result)
+	{
+		case VK_SUCCESS:
+		case VK_SUBOPTIMAL_KHR:
+			return OPAL_SUCCESS;
+
+		case VK_TIMEOUT:
+		case VK_NOT_READY:
+			return OPAL_WAIT_TIMEOUT;
+
+		case VK_ERROR_OUT_OF_DATE_KHR:
+			return OPAL_SWAPCHAIN_OUT_OF_DATE;
+
+		case VK_ERROR_DEVICE_LOST:
+			device_ptr->lost = VK_TRUE;
+			return OPAL_DEVICE_LOST;
+
+		default:
+			return OPAL_VULKAN_ERROR;
+	}
+}
+
 static Opal_Result vulkan_buildSwapchain(Vulkan_Device *device_ptr, const Opal_SwapchainDesc *desc, VkSwapchainKHR old_swapchain, Vulkan_Swapchain *swapchain_ptr)
 {
 	assert(device_ptr);
@@ -184,7 +213,7 @@ static Opal_Result vulkan_buildSwapchain(Vulkan_Device *device_ptr, const Opal_S
 
 	vulkan_result = device_ptr->vk.vkCreateSwapchainKHR(vulkan_device, &swapchain_info, NULL, &vulkan_swapchain);
 	if (vulkan_result != VK_SUCCESS)
-		return OPAL_VULKAN_ERROR;
+		return vulkan_checkResult(device_ptr, vulkan_result);
 
 	// images
 	vulkan_result = device_ptr->vk.vkGetSwapchainImagesKHR(vulkan_device, vulkan_swapchain, &num_images, NULL);
@@ -1412,6 +1441,9 @@ static Opal_Result vulkan_deviceCreateSemaphore(Opal_Device this, const Opal_Sem
 	assert(semaphore);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	VkSemaphore vulkan_semaphore = VK_NULL_HANDLE;
@@ -1442,6 +1474,9 @@ static Opal_Result vulkan_deviceCreateFence(Opal_Device this, Opal_Fence *fence)
 	assert(fence);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	VkEvent vulkan_event = VK_NULL_HANDLE;
@@ -1467,6 +1502,9 @@ static Opal_Result vulkan_deviceCreateBuffer(Opal_Device this, const Opal_Buffer
 	assert(buffer);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	VkBuffer vulkan_buffer = VK_NULL_HANDLE;
@@ -1532,6 +1570,9 @@ static Opal_Result vulkan_deviceCreateTexture(Opal_Device this, const Opal_Textu
 	assert(desc->type != OPAL_TEXTURE_TYPE_3D || desc->layer_count == 1);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	VkImage vulkan_image = VK_NULL_HANDLE;
@@ -1647,6 +1688,9 @@ static Opal_Result vulkan_deviceCreateTextureView(Opal_Device this, const Opal_T
 	assert(texture_view);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	Vulkan_Image *image_ptr = (Vulkan_Image *)opal_poolGetElement(&device_ptr->images, (Opal_PoolHandle)desc->texture);
@@ -1696,6 +1740,9 @@ static Opal_Result vulkan_deviceCreateSampler(Opal_Device this, const Opal_Sampl
 	assert(desc->max_anisotropy == 1 || (desc->min_filter == OPAL_SAMPLER_FILTER_MODE_LINEAR && desc->mag_filter == OPAL_SAMPLER_FILTER_MODE_LINEAR && desc->mip_filter == OPAL_SAMPLER_FILTER_MODE_LINEAR));
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	VkSampler vulkan_sampler = VK_NULL_HANDLE;
@@ -1733,6 +1780,9 @@ static Opal_Result vulkan_deviceCreateAccelerationStructure(Opal_Device this, co
 	assert(acceleration_structure);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	VkBuffer vulkan_buffer = VK_NULL_HANDLE;
@@ -1809,6 +1859,8 @@ static Opal_Result vulkan_deviceCreateShaderBindingTable(Opal_Device this, Opal_
 	assert(shader_binding_table);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	Vulkan_ShaderBindingTable result = {0};
 	result.pipeline = pipeline;
@@ -1823,6 +1875,9 @@ static Opal_Result vulkan_deviceCreateCommandAllocator(Opal_Device this, Opal_Qu
 	assert(command_allocator);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	Vulkan_Queue *queue_ptr = (Vulkan_Queue *)opal_poolGetElement(&device_ptr->queues, (Opal_PoolHandle)queue);
@@ -1852,6 +1907,9 @@ static Opal_Result vulkan_deviceCreateCommandBuffer(Opal_Device this, Opal_Comma
 	assert(command_buffer);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 	VkCommandBuffer vulkan_command_buffer = VK_NULL_HANDLE;
 
@@ -1886,6 +1944,9 @@ static Opal_Result vulkan_deviceCreateShader(Opal_Device this, const Opal_Shader
 	assert(desc->type == OPAL_SHADER_SOURCE_TYPE_SPIRV_BINARY);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	VkShaderModule vulkan_shader = VK_NULL_HANDLE;
@@ -1913,6 +1974,9 @@ static Opal_Result vulkan_deviceCreateDescriptorHeap(Opal_Device this, const Opa
 	assert(descriptor_heap);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	VkBuffer vulkan_buffer = VK_NULL_HANDLE;
@@ -2053,6 +2117,9 @@ static Opal_Result vulkan_deviceCreateDescriptorSetLayout(Opal_Device this, cons
 	assert(descriptor_set_layout);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	uint32_t num_entries = desc->num_entries;
@@ -2164,6 +2231,9 @@ static Opal_Result vulkan_deviceCreatePipelineLayout(Opal_Device this, const Opa
 	assert(pipeline_layout);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	uint32_t num_static_set_layouts = desc->num_descriptor_set_layouts;
@@ -2236,6 +2306,9 @@ static Opal_Result vulkan_deviceCreateGraphicsPipeline(Opal_Device this, const O
 	assert(pipeline);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	// pipeline layout
@@ -2487,6 +2560,9 @@ static Opal_Result vulkan_deviceCreateMeshletPipeline(Opal_Device this, const Op
 	assert(pipeline);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	// pipeline layout
@@ -2675,6 +2751,9 @@ static Opal_Result vulkan_deviceCreateComputePipeline(Opal_Device this, const Op
 	assert(pipeline);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	// pipeline layout
@@ -2724,6 +2803,9 @@ static Opal_Result vulkan_deviceCreateRaytracePipeline(Opal_Device this, const O
 	assert(pipeline);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	// pipeline layout
@@ -2914,6 +2996,8 @@ static Opal_Result vulkan_deviceCreateSwapchain(Opal_Device this, const Opal_Swa
 	assert(swapchain);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	VkSwapchainKHR old_swapchain = VK_NULL_HANDLE;
 	if (desc->old_swapchain != OPAL_NULL_HANDLE)
@@ -3545,6 +3629,9 @@ static Opal_Result vulkan_deviceBuildShaderBindingTable(Opal_Device this, Opal_S
 	assert(desc);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	uint32_t handle_size = device_ptr->raytrace_properties.shaderGroupHandleSize;
@@ -3736,6 +3823,9 @@ static Opal_Result vulkan_deviceResetCommandAllocator(Opal_Device this, Opal_Com
 	assert(command_allocator);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	Vulkan_CommandAllocator *command_allocator_ptr = (Vulkan_CommandAllocator *)opal_poolGetElement(&device_ptr->command_allocators, (Opal_PoolHandle)command_allocator);
@@ -3755,6 +3845,9 @@ static Opal_Result vulkan_deviceAllocateDescriptorSet(Opal_Device this, const Op
 	assert(descriptor_set);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDescriptorSet vulkan_descriptor_set = VK_NULL_HANDLE;
 
 	Vulkan_DescriptorSetLayout *descriptor_set_layout_ptr = (Vulkan_DescriptorSetLayout *)opal_poolGetElement(&device_ptr->descriptor_set_layouts, (Opal_PoolHandle)desc->layout);
@@ -3826,6 +3919,9 @@ static Opal_Result vulkan_deviceMapBuffer(Opal_Device this, Opal_Buffer buffer, 
 	assert(ptr);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	Vulkan_Buffer *buffer_ptr = (Vulkan_Buffer *)opal_poolGetElement(&device_ptr->buffers, (Opal_PoolHandle)buffer);
 	assert(buffer_ptr);
 
@@ -3898,6 +3994,9 @@ static Opal_Result vulkan_deviceUpdateDescriptorSet(Opal_Device this, Opal_Descr
 	assert(descriptor_set);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	Vulkan_DescriptorSet *descriptor_set_ptr = (Vulkan_DescriptorSet *)opal_poolGetElement(&device_ptr->descriptor_sets, (Opal_PoolHandle)descriptor_set);
@@ -4094,6 +4193,8 @@ static Opal_Result vulkan_deviceBeginCommandBuffer(Opal_Device this, Opal_Comman
 	assert(command_buffer);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	Vulkan_CommandBuffer *command_buffer_ptr = (Vulkan_CommandBuffer *)opal_poolGetElement(&device_ptr->command_buffers, (Opal_PoolHandle)command_buffer);
 	assert(command_buffer_ptr);
@@ -4116,6 +4217,8 @@ static Opal_Result vulkan_deviceEndCommandBuffer(Opal_Device this, Opal_CommandB
 	assert(command_buffer);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	Vulkan_CommandBuffer *command_buffer_ptr = (Vulkan_CommandBuffer *)opal_poolGetElement(&device_ptr->command_buffers, (Opal_PoolHandle)command_buffer);
 	assert(command_buffer_ptr);
@@ -4135,15 +4238,14 @@ static Opal_Result vulkan_deviceQuerySemaphore(Opal_Device this, Opal_Semaphore 
 	assert(value);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	Vulkan_Semaphore *semaphore_ptr = (Vulkan_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)semaphore);
 	assert(semaphore_ptr);
 
 	VkResult result = device_ptr->vk.vkGetSemaphoreCounterValueKHR(device_ptr->device, semaphore_ptr->semaphore, value);
-	if (result != VK_SUCCESS)
-		return OPAL_VULKAN_ERROR;
-
-	return OPAL_SUCCESS;
+	return vulkan_checkResult(device_ptr, result);
 }
 
 static Opal_Result vulkan_deviceSignalSemaphore(Opal_Device this, Opal_Semaphore semaphore, uint64_t value)
@@ -4152,6 +4254,8 @@ static Opal_Result vulkan_deviceSignalSemaphore(Opal_Device this, Opal_Semaphore
 	assert(semaphore);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	Vulkan_Semaphore *semaphore_ptr = (Vulkan_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)semaphore);
 	assert(semaphore_ptr);
@@ -4162,10 +4266,7 @@ static Opal_Result vulkan_deviceSignalSemaphore(Opal_Device this, Opal_Semaphore
 	signal_info.value = value;
 
 	VkResult result = device_ptr->vk.vkSignalSemaphoreKHR(device_ptr->device, &signal_info);
-	if (result != VK_SUCCESS)
-		return OPAL_VULKAN_ERROR;
-
-	return OPAL_SUCCESS;
+	return vulkan_checkResult(device_ptr, result);
 }
 
 static Opal_Result vulkan_deviceWaitSemaphore(Opal_Device this, Opal_Semaphore semaphore, uint64_t value, uint64_t timeout_milliseconds)
@@ -4174,6 +4275,8 @@ static Opal_Result vulkan_deviceWaitSemaphore(Opal_Device this, Opal_Semaphore s
 	assert(semaphore);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	Vulkan_Semaphore *semaphore_ptr = (Vulkan_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)semaphore);
 	assert(semaphore_ptr);
@@ -4185,13 +4288,7 @@ static Opal_Result vulkan_deviceWaitSemaphore(Opal_Device this, Opal_Semaphore s
 	wait_info.pValues = &value;
 
 	VkResult result = device_ptr->vk.vkWaitSemaphoresKHR(device_ptr->device, &wait_info, timeout_milliseconds * 1000000);
-	if (result == VK_TIMEOUT)
-		return OPAL_WAIT_TIMEOUT;
-
-	if (result != VK_SUCCESS)
-		return OPAL_VULKAN_ERROR;
-
-	return OPAL_SUCCESS;
+	return vulkan_checkResult(device_ptr, result);
 }
 
 static Opal_Result vulkan_deviceWaitQueue(Opal_Device this, Opal_Queue queue)
@@ -4205,10 +4302,7 @@ static Opal_Result vulkan_deviceWaitQueue(Opal_Device this, Opal_Queue queue)
 	assert(queue_ptr);
 
 	VkResult result = device_ptr->vk.vkQueueWaitIdle(queue_ptr->queue);
-	if (result != VK_SUCCESS)
-		return OPAL_VULKAN_ERROR;
-
-	return OPAL_SUCCESS;
+	return vulkan_checkResult(device_ptr, result);
 }
 
 static Opal_Result vulkan_deviceWaitIdle(Opal_Device this)
@@ -4219,20 +4313,20 @@ static Opal_Result vulkan_deviceWaitIdle(Opal_Device this)
 	VkDevice vulkan_device = device_ptr->device;
 
 	VkResult result = device_ptr->vk.vkDeviceWaitIdle(vulkan_device);
-	if (result != VK_SUCCESS)
-		return OPAL_VULKAN_ERROR;
-
-	return OPAL_SUCCESS;
+	return vulkan_checkResult(device_ptr, result);
 }
 
 static Opal_Result vulkan_deviceSubmit(Opal_Device this, Opal_Queue queue, const Opal_SubmitDesc *desc)
 {
 	assert(this);
 	assert(desc);
- 	assert(desc->num_command_buffers > 0);
-	assert(desc->command_buffers);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
+	assert(desc->num_command_buffers > 0);
+	assert(desc->command_buffers);
 
 	Vulkan_Queue *queue_ptr = (Vulkan_Queue *)opal_poolGetElement(&device_ptr->queues, (Opal_PoolHandle)queue);
 	assert(queue_ptr);
@@ -4343,10 +4437,7 @@ static Opal_Result vulkan_deviceSubmit(Opal_Device this, Opal_Queue queue, const
 	submit_info.pSignalSemaphores = signal_semaphores;
 
 	VkResult result = device_ptr->vk.vkQueueSubmit(queue_ptr->queue, 1, &submit_info, VK_NULL_HANDLE);
-	if (result != VK_SUCCESS)
-		return OPAL_VULKAN_ERROR;
-
-	return OPAL_SUCCESS;
+	return vulkan_checkResult(device_ptr, result);
 }
 
 static Opal_Result vulkan_deviceAcquire(Opal_Device this, Opal_Swapchain swapchain, Opal_Texture *texture, Opal_TextureView *texture_view)
@@ -4357,6 +4448,9 @@ static Opal_Result vulkan_deviceAcquire(Opal_Device this, Opal_Swapchain swapcha
 	assert(texture_view);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	VkDevice vulkan_device = device_ptr->device;
 
 	Vulkan_Swapchain *swapchain_ptr = (Vulkan_Swapchain *)opal_poolGetElement(&device_ptr->swapchains, (Opal_PoolHandle)swapchain);
@@ -4369,14 +4463,9 @@ static Opal_Result vulkan_deviceAcquire(Opal_Device this, Opal_Swapchain swapcha
 	uint64_t timeout = 1000000000ull;
 
 	VkResult result = device_ptr->vk.vkAcquireNextImageKHR(vulkan_device, swapchain_ptr->swapchain, timeout, vulkan_semaphore, VK_NULL_HANDLE, &swapchain_ptr->current_image);
-	if (result == VK_ERROR_OUT_OF_DATE_KHR)
-		return OPAL_SWAPCHAIN_OUT_OF_DATE;
-
-	if (result == VK_TIMEOUT || result == VK_NOT_READY)
-		return OPAL_WAIT_TIMEOUT;
-
-	if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
-		return OPAL_VULKAN_ERROR;
+	Opal_Result opal_result = vulkan_checkResult(device_ptr, result);
+	if (opal_result != OPAL_SUCCESS)
+		return opal_result;
 
 	assert(swapchain_ptr->current_image < swapchain_ptr->num_images);
 	*texture = swapchain_ptr->textures[swapchain_ptr->current_image];
@@ -4393,6 +4482,8 @@ static Opal_Result vulkan_devicePresent(Opal_Device this, Opal_Swapchain swapcha
  	assert(swapchain);
 
 	Vulkan_Device *device_ptr = (Vulkan_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	Vulkan_Swapchain *swapchain_ptr = (Vulkan_Swapchain *)opal_poolGetElement(&device_ptr->swapchains, (Opal_PoolHandle)swapchain);
 	assert(swapchain_ptr);
@@ -4411,13 +4502,7 @@ static Opal_Result vulkan_devicePresent(Opal_Device this, Opal_Swapchain swapcha
 	present_info.pImageIndices = &swapchain_ptr->current_image;
 
 	VkResult result = device_ptr->vk.vkQueuePresentKHR(queue_ptr->queue, &present_info);
-	if (result == VK_ERROR_OUT_OF_DATE_KHR)
-		return OPAL_SWAPCHAIN_OUT_OF_DATE;
-
-	if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
-		return OPAL_VULKAN_ERROR;
-
-	return OPAL_SUCCESS;
+	return vulkan_checkResult(device_ptr, result);
 }
 
 static Opal_Result vulkan_deviceCmdSetDescriptorHeap(Opal_Device this, Opal_CommandBuffer command_buffer, Opal_DescriptorHeap descriptor_heap)
@@ -5676,6 +5761,7 @@ Opal_Result vulkan_deviceInitialize(Vulkan_Device *device_ptr, Vulkan_Instance *
 	device_ptr->instance = instance_ptr;
 	device_ptr->physical_device = physical_device;
 	device_ptr->device = device;
+	device_ptr->lost = VK_FALSE;
 
 	// device properties
 	memset(&device_ptr->descriptor_buffer_properties, 0, sizeof(VkPhysicalDeviceDescriptorBufferPropertiesEXT));

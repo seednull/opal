@@ -113,6 +113,8 @@ typedef enum Opal_Result_t
 	// FIXME: add more error codes for metal stuff
 	OPAL_METAL_ERROR,
 
+	OPAL_DEVICE_LOST,
+
 	OPAL_RESULT_ENUM_MAX,
 	OPAL_RESULT_ENUM_FORCE32 = 0x7FFFFFFF,
 } Opal_Result;

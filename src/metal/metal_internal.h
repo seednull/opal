@@ -78,6 +78,8 @@ typedef struct Metal_Device_t
 	Opal_DeviceTable *vtbl;
 	Metal_Instance *instance;
 	id<MTLDevice> device;
+	NSProgress *loss_token;
+	MTLCommandBufferHandler device_lost_handler;
 
 	uint32_t max_dynamic_uniform_buffers;
 	uint32_t max_dynamic_storage_buffers;

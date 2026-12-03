@@ -63,6 +63,16 @@ static void webgpu_uncapturedErrorCallback(WGPUErrorType type, char const *messa
 	instance_ptr->callbacks.debug_message.function(&opal_message, instance_ptr->callbacks.debug_message.user_data);
 }
 
+static void webgpu_deviceLostCallback(WGPUDeviceLostReason reason, const char *message, void *user_data)
+{
+	OPAL_UNUSED(message);
+	if (reason == WGPUDeviceLostReason_Destroyed)
+		return;
+
+	WebGPU_Device *device_ptr = (WebGPU_Device *)user_data;
+	device_ptr->lost = 1;
+}
+
 static WGPUAdapter webgpu_requestAdapterSync(WGPUInstance instance, WGPUPowerPreference preference)
 {
 	WebGPU_AsyncRequest request = {0};
@@ -78,9 +88,10 @@ static WGPUAdapter webgpu_requestAdapterSync(WGPUInstance instance, WGPUPowerPre
 	return (WGPUAdapter)request.payload;
 }
 
-static WGPUDevice webgpu_requestDeviceSync(WGPUAdapter adapter, WebGPU_Instance *instance_ptr)
+static WGPUDevice webgpu_requestDeviceSync(WGPUAdapter adapter, WebGPU_Instance *instance_ptr, WebGPU_Device *device_ptr)
 {
 	assert(instance_ptr);
+	assert(device_ptr);
 
 	WebGPU_AsyncRequest request = {0};
 
@@ -141,6 +152,8 @@ static WGPUDevice webgpu_requestDeviceSync(WGPUAdapter adapter, WebGPU_Instance 
 			supported_features[num_supported_features++] = optional_features[i];
 
 	WGPUDeviceDescriptor device_desc = {0};
+	device_desc.deviceLostCallback = webgpu_deviceLostCallback;
+	device_desc.deviceLostUserdata = device_ptr;
 	device_desc.requiredLimits = &required_limits;
 	device_desc.requiredFeatureCount = num_supported_features;
 	device_desc.requiredFeatures = supported_features;
@@ -216,11 +229,14 @@ static Opal_Result webgpu_instanceCreateDefaultDevice(Opal_Instance this, Opal_D
 	if (webgpu_adapter == NULL)
 		return OPAL_WEBGPU_ERROR;
 
-	WGPUDevice webgpu_device = webgpu_requestDeviceSync(webgpu_adapter, instance_ptr);
+	WebGPU_Device *device_ptr = (WebGPU_Device *)malloc(sizeof(WebGPU_Device));
+	assert(device_ptr);
 
+	WGPUDevice webgpu_device = webgpu_requestDeviceSync(webgpu_adapter, instance_ptr, device_ptr);
 	if (webgpu_device == NULL)
 	{
 		wgpuAdapterRelease(webgpu_adapter);
+		free(device_ptr);
 		return OPAL_WEBGPU_ERROR;
 	}
 
@@ -230,11 +246,9 @@ static Opal_Result webgpu_instanceCreateDefaultDevice(Opal_Instance this, Opal_D
 	{
 		wgpuAdapterRelease(webgpu_adapter);
 		wgpuDeviceRelease(webgpu_device);
+		free(device_ptr);
 		return OPAL_WEBGPU_ERROR;
 	}
-
-	WebGPU_Device *device_ptr = (WebGPU_Device *)malloc(sizeof(WebGPU_Device));
-	assert(device_ptr);
 
 	Opal_Result result = webgpu_deviceInitialize(device_ptr, instance_ptr, webgpu_adapter, webgpu_device, webgpu_queue);
 	if (result != OPAL_SUCCESS)

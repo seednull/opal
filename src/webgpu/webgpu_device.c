@@ -55,6 +55,15 @@ static void webgpu_deviceOnSubmittedWorkDoneCallback(WGPUQueueWorkDoneStatus sta
 	opal_ringRead(&queue_ptr->submit_ring, signal_swapchains, sizeof(Opal_Swapchain) * num_signal_swapchains);
 	opal_ringRead(&queue_ptr->submit_ring, signal_swapchains_values, sizeof(uint64_t) * num_signal_swapchains);
 
+	if (device_ptr->lost || status == WGPUQueueWorkDoneStatus_DeviceLost)
+	{
+		device_ptr->lost = 1;
+		return;
+	}
+
+	if (status != WGPUQueueWorkDoneStatus_Success)
+		return;
+
 	for (uint32_t i = 0; i < num_signal_semaphores; ++i)
 	{
 		WebGPU_Semaphore *semaphore_ptr = (WebGPU_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)signal_semaphores[i]);
@@ -448,6 +457,9 @@ static Opal_Result webgpu_deviceCreateSemaphore(Opal_Device this, const Opal_Sem
 	assert(semaphore);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WebGPU_Semaphore result = {0};
 	result.value = desc->initial_value;
 
@@ -461,6 +473,8 @@ static Opal_Result webgpu_deviceCreateFence(Opal_Device this, Opal_Fence *fence)
 	assert(fence);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	WebGPU_Fence result = {0};
 
@@ -474,14 +488,13 @@ static Opal_Result webgpu_deviceCreateBuffer(Opal_Device this, const Opal_Buffer
 	assert(desc);
 	assert(buffer);
 
-	{
-		Opal_BufferUsageFlags unsupported_usages = OPAL_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT;
-
-		if ((desc->usage & unsupported_usages) != 0)
-			return OPAL_BUFFER_USAGE_NOT_SUPPORTED;
-	}
-
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
+	if ((desc->usage & OPAL_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT) != 0)
+		return OPAL_BUFFER_USAGE_NOT_SUPPORTED;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WGPUBufferDescriptor buffer_info = {0};
@@ -514,6 +527,9 @@ static Opal_Result webgpu_deviceCreateTexture(Opal_Device this, const Opal_Textu
 	assert(desc->type != OPAL_TEXTURE_TYPE_3D || desc->layer_count == 1);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WGPUTextureFormat format = webgpu_helperToTextureFormat(desc->format);
@@ -554,6 +570,9 @@ static Opal_Result webgpu_deviceCreateTextureView(Opal_Device this, const Opal_T
 	assert(texture_view);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WebGPU_Texture *texture_ptr = (WebGPU_Texture *)opal_poolGetElement(&device_ptr->textures, (Opal_PoolHandle)desc->texture);
@@ -593,6 +612,9 @@ static Opal_Result webgpu_deviceCreateSampler(Opal_Device this, const Opal_Sampl
 	assert(desc->max_anisotropy == 1 || (desc->min_filter == OPAL_SAMPLER_FILTER_MODE_LINEAR && desc->mag_filter == OPAL_SAMPLER_FILTER_MODE_LINEAR && desc->mip_filter == OPAL_SAMPLER_FILTER_MODE_LINEAR));
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WGPUSamplerDescriptor sampler_info = {0};
@@ -621,29 +643,37 @@ static Opal_Result webgpu_deviceCreateSampler(Opal_Device this, const Opal_Sampl
 
 static Opal_Result webgpu_deviceCreateAccelerationStructure(Opal_Device this, const Opal_AccelerationStructureDesc *desc, Opal_AccelerationStructure *acceleration_structure)
 {
-	OPAL_UNUSED(this);
 	OPAL_UNUSED(desc);
 	OPAL_UNUSED(acceleration_structure);
+
+	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	return OPAL_NOT_SUPPORTED;
 }
 
 static Opal_Result webgpu_deviceCreateShaderBindingTable(Opal_Device this, Opal_RaytracePipeline pipeline, Opal_ShaderBindingTable *shader_binding_table)
 {
-	OPAL_UNUSED(this);
 	OPAL_UNUSED(pipeline);
 	OPAL_UNUSED(shader_binding_table);
+
+	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	return OPAL_NOT_SUPPORTED;
 }
 
 static Opal_Result webgpu_deviceCreateCommandAllocator(Opal_Device this, Opal_Queue queue, Opal_CommandAllocator *command_allocator)
 {
-	OPAL_UNUSED(this);
 	OPAL_UNUSED(queue);
 	OPAL_UNUSED(command_allocator);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 	assert(queue == device_ptr->queue);
 
@@ -660,6 +690,9 @@ static Opal_Result webgpu_deviceCreateCommandBuffer(Opal_Device this, Opal_Comma
 	assert(command_buffer);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WebGPU_CommandAllocator *command_allocator_ptr = (WebGPU_CommandAllocator *)opal_poolGetElement(&device_ptr->command_allocators, (Opal_PoolHandle)command_allocator);
@@ -681,6 +714,9 @@ static Opal_Result webgpu_deviceCreateShader(Opal_Device this, const Opal_Shader
 	assert(shader);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	if (desc->type == OPAL_SHADER_SOURCE_TYPE_DXIL_BINARY || desc->type == OPAL_SHADER_SOURCE_TYPE_METALLIB_BINARY)
@@ -723,11 +759,13 @@ static Opal_Result webgpu_deviceCreateShader(Opal_Device this, const Opal_Shader
 
 static Opal_Result webgpu_deviceCreateDescriptorHeap(Opal_Device this, const Opal_DescriptorHeapDesc *desc, Opal_DescriptorHeap *descriptor_heap)
 {
-	OPAL_UNUSED(this);
 	OPAL_UNUSED(desc);
 	OPAL_UNUSED(descriptor_heap);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WebGPU_DescriptorHeap result = {0};
@@ -747,6 +785,9 @@ static Opal_Result webgpu_deviceCreateDescriptorSetLayout(Opal_Device this, cons
 	assert(descriptor_set_layout);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	uint32_t dynamic = (desc->flags & OPAL_DESCRIPTOR_SET_LAYOUT_CREATION_FLAGS_DYNAMIC) != 0;
@@ -913,6 +954,9 @@ static Opal_Result webgpu_deviceCreatePipelineLayout(Opal_Device this, const Opa
 	assert(pipeline_layout);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	uint32_t num_static_groups = desc->num_descriptor_set_layouts;
@@ -978,6 +1022,9 @@ static Opal_Result webgpu_deviceCreateGraphicsPipeline(Opal_Device this, const O
 	assert(pipeline);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WebGPU_PipelineLayout *layout_ptr = (WebGPU_PipelineLayout *)opal_poolGetElement(&device_ptr->pipeline_layouts, (Opal_PoolHandle)desc->pipeline_layout);
@@ -1122,9 +1169,12 @@ static Opal_Result webgpu_deviceCreateGraphicsPipeline(Opal_Device this, const O
 
 static Opal_Result webgpu_deviceCreateMeshletPipeline(Opal_Device this, const Opal_MeshletPipelineDesc *desc, Opal_GraphicsPipeline *pipeline)
 {
-	OPAL_UNUSED(this);
 	OPAL_UNUSED(desc);
 	OPAL_UNUSED(pipeline);
+
+	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	return OPAL_NOT_SUPPORTED;
 }
@@ -1136,6 +1186,9 @@ static Opal_Result webgpu_deviceCreateComputePipeline(Opal_Device this, const Op
 	assert(pipeline);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WebGPU_PipelineLayout *layout_ptr = (WebGPU_PipelineLayout *)opal_poolGetElement(&device_ptr->pipeline_layouts, (Opal_PoolHandle)desc->pipeline_layout);
@@ -1162,9 +1215,12 @@ static Opal_Result webgpu_deviceCreateComputePipeline(Opal_Device this, const Op
 
 static Opal_Result webgpu_deviceCreateRaytracePipeline(Opal_Device this, const Opal_RaytracePipelineDesc *desc, Opal_RaytracePipeline *pipeline)
 {
-	OPAL_UNUSED(this);
 	OPAL_UNUSED(desc);
 	OPAL_UNUSED(pipeline);
+
+	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	return OPAL_NOT_SUPPORTED;
 }
@@ -1174,6 +1230,10 @@ static Opal_Result webgpu_deviceCreateSwapchain(Opal_Device this, const Opal_Swa
 	assert(this);
 	assert(desc);
 	assert(swapchain);
+
+	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	if (desc->old_swapchain != OPAL_NULL_HANDLE)
 		webgpu_deviceDestroySwapchain(this, desc->old_swapchain);
@@ -1205,7 +1265,6 @@ static Opal_Result webgpu_deviceCreateSwapchain(Opal_Device this, const Opal_Swa
 	if (desc->format.color_space != OPAL_COLOR_SPACE_SRGB)
 		return OPAL_SWAPCHAIN_COLOR_SPACE_NOT_SUPPORTED;
 
-	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
 	WebGPU_Instance *instance_ptr = device_ptr->instance;
 	WebGPU_Surface *surface_ptr = (WebGPU_Surface *)opal_poolGetElement(&instance_ptr->surfaces, (Opal_PoolHandle)desc->surface);
 	assert(surface_ptr);
@@ -1733,6 +1792,9 @@ static Opal_Result webgpu_deviceResetCommandAllocator(Opal_Device this, Opal_Com
 	assert(command_allocator);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WebGPU_CommandAllocator *command_allocator_ptr = (WebGPU_CommandAllocator *)opal_poolGetElement(&device_ptr->command_allocators, (Opal_PoolHandle)command_allocator);
@@ -1751,13 +1813,16 @@ static Opal_Result webgpu_deviceAllocateDescriptorSet(Opal_Device this, const Op
 	assert(desc);
 	assert(descriptor_set);
 
+	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	// NOTE: WebGPU doesn't allow creating empty bindgroups
 	if (desc->num_entries == 0)
 		return OPAL_NOT_SUPPORTED;
 
 	assert(desc->entries);
 
-	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WebGPU_DescriptorSetLayout *descriptor_set_layout_ptr = (WebGPU_DescriptorSetLayout *)opal_poolGetElement(&device_ptr->descriptor_set_layouts, (Opal_PoolHandle)desc->layout);
@@ -1943,6 +2008,9 @@ static Opal_Result webgpu_deviceMapBuffer(Opal_Device this, Opal_Buffer buffer, 
 	assert(ptr);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WebGPU_Buffer *buffer_ptr = (WebGPU_Buffer *)opal_poolGetElement(&device_ptr->buffers, (Opal_PoolHandle)buffer);
 	assert(buffer_ptr);
 
@@ -1955,6 +2023,9 @@ static Opal_Result webgpu_deviceMapBuffer(Opal_Device this, Opal_Buffer buffer, 
 
 		while (wgpuBufferGetMapState(buffer_ptr->buffer) == WGPUBufferMapState_Pending)
 			emscripten_sleep(0);
+
+		if (device_ptr->lost)
+			return OPAL_DEVICE_LOST;
 
 		if (wgpuBufferGetMapState(buffer_ptr->buffer) != WGPUBufferMapState_Mapped)
 			return OPAL_WEBGPU_ERROR;
@@ -2008,6 +2079,8 @@ static Opal_Result webgpu_deviceWriteBuffer(Opal_Device this, Opal_Buffer buffer
 	assert(size > 0);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	WebGPU_Queue *queue_ptr = (WebGPU_Queue *)opal_poolGetElement(&device_ptr->queues, (Opal_PoolHandle)device_ptr->queue);
 	assert(queue_ptr);
@@ -2035,6 +2108,9 @@ static Opal_Result webgpu_deviceBeginCommandBuffer(Opal_Device this, Opal_Comman
 	assert(command_buffer);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WebGPU_CommandBuffer *command_buffer_ptr = (WebGPU_CommandBuffer *)opal_poolGetElement(&device_ptr->command_buffers, (Opal_PoolHandle)command_buffer);
@@ -2057,6 +2133,9 @@ static Opal_Result webgpu_deviceEndCommandBuffer(Opal_Device this, Opal_CommandB
 	assert(command_buffer);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WebGPU_CommandBuffer *command_buffer_ptr = (WebGPU_CommandBuffer *)opal_poolGetElement(&device_ptr->command_buffers, (Opal_PoolHandle)command_buffer);
@@ -2082,6 +2161,9 @@ static Opal_Result webgpu_deviceQuerySemaphore(Opal_Device this, Opal_Semaphore 
 	assert(value);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WebGPU_Semaphore *semaphore_ptr = (WebGPU_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)semaphore);
 	assert(semaphore_ptr);
 
@@ -2095,6 +2177,9 @@ static Opal_Result webgpu_deviceSignalSemaphore(Opal_Device this, Opal_Semaphore
 	assert(semaphore);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WebGPU_Semaphore *semaphore_ptr = (WebGPU_Semaphore *)opal_poolGetElement(&device_ptr->semaphores, (Opal_PoolHandle)semaphore);
 	assert(semaphore_ptr);
 	assert(semaphore_ptr->value <= value);
@@ -2114,15 +2199,18 @@ static Opal_Result webgpu_deviceWaitSemaphore(Opal_Device this, Opal_Semaphore s
 	assert(semaphore_ptr);
 
 	uint64_t current_timeout = timeout_milliseconds;
-	while (current_timeout-- > 0)
+	while (!device_ptr->lost)
 	{
 		if (semaphore_ptr->value >= value)
 			return OPAL_SUCCESS;
 
+		if (current_timeout-- == 0)
+			return OPAL_WAIT_TIMEOUT;
+
 		emscripten_sleep(0);
 	}
 
-	return OPAL_WAIT_TIMEOUT;
+	return OPAL_DEVICE_LOST;
 }
 
 static Opal_Result webgpu_deviceWaitQueue(Opal_Device this, Opal_Queue queue)
@@ -2137,6 +2225,9 @@ static Opal_Result webgpu_deviceWaitQueue(Opal_Device this, Opal_Queue queue)
 	while (opal_ringGetSize(&queue_ptr->submit_ring) != 0)
 		emscripten_sleep(0);
 
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	return OPAL_SUCCESS;
 }
 
@@ -2145,8 +2236,6 @@ static Opal_Result webgpu_deviceWaitIdle(Opal_Device this)
 	assert(this);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
-	WGPUDevice webgpu_device = device_ptr->device;
-
 	return webgpu_deviceWaitQueue(this, device_ptr->queue);
 }
 
@@ -2157,6 +2246,9 @@ static Opal_Result webgpu_deviceSubmit(Opal_Device this, Opal_Queue queue, const
 	assert(desc);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	assert(queue == device_ptr->queue);
 
 	WebGPU_Queue *queue_ptr = (WebGPU_Queue *)opal_poolGetElement(&device_ptr->queues, (Opal_PoolHandle)queue);
@@ -2207,6 +2299,9 @@ static Opal_Result webgpu_deviceAcquire(Opal_Device this, Opal_Swapchain swapcha
 	assert(texture_view);
 
 	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
+
 	WGPUDevice webgpu_device = device_ptr->device;
 
 	WebGPU_Swapchain *swapchain_ptr = (WebGPU_Swapchain *)opal_poolGetElement(&device_ptr->swapchains, (Opal_PoolHandle)swapchain);
@@ -2251,8 +2346,11 @@ static Opal_Result webgpu_deviceAcquire(Opal_Device this, Opal_Swapchain swapcha
 
 static Opal_Result webgpu_devicePresent(Opal_Device this, Opal_Swapchain swapchain)
 {
-	OPAL_UNUSED(this);
 	OPAL_UNUSED(swapchain);
+
+	WebGPU_Device *device_ptr = (WebGPU_Device *)this;
+	if (device_ptr->lost)
+		return OPAL_DEVICE_LOST;
 
 	return OPAL_SUCCESS;
 }
@@ -3275,6 +3373,7 @@ Opal_Result webgpu_deviceInitialize(WebGPU_Device *device_ptr, WebGPU_Instance *
 	// data
 	device_ptr->adapter = adapter;
 	device_ptr->device = device;
+	device_ptr->lost = 0;
 
 	WGPUSupportedLimits supported_limits = {0};
 	wgpuDeviceGetLimits(device, &supported_limits);
@@ -3305,13 +3404,16 @@ Opal_Result webgpu_deviceInitialize(WebGPU_Device *device_ptr, WebGPU_Instance *
 	// queues
 	{
 		WebGPU_QueueSubmitRequest *info = (WebGPU_QueueSubmitRequest *)malloc(sizeof(WebGPU_QueueSubmitRequest));
+		assert(info);
+
 		info->device = (Opal_Device)device_ptr;
 
 		WebGPU_Queue result = {0};
 		result.queue = queue;
 		result.submit_info = info;
 		opal_ringInitialize(&result.submit_ring, 1024);
-		
+		assert(result.submit_ring.data);
+
 		info->queue = (Opal_Queue)opal_poolAddElement(&device_ptr->queues, &result);
 		device_ptr->queue = info->queue;
 	}

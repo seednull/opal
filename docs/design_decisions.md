@@ -34,6 +34,16 @@ Opal has the concept of passes. All synchronization can only occur between passe
 
 The exception is the first pass — a split barrier may be omitted for it, but wait_stages must be set to OPAL_BARRIER_STAGE_NONE. Similarly, a split barrier may be omitted for the last pass, but block_stages must be set to OPAL_BARRIER_STAGE_NONE.
 
+### Device loss
+
+`OPAL_DEVICE_LOST` reports permanent loss of a successfully created `Opal_Device`. The application serializes calls on that device. The same rules apply through the public API and a cached `Opal_DeviceTable`.
+
+- Once the backend detects loss, resource creation, queue submission, swapchain acquire and present, and semaphore query and signal return `OPAL_DEVICE_LOST`. A successful submission confirms acceptance only. Until completion is observed, the outcome is unknown.
+- `opalWaitSemaphore`, `opalWaitQueue`, and `opalWaitIdle` return `OPAL_DEVICE_LOST` when they observe loss. A wait already in progress may remain blocked. On a healthy device, an expired semaphore wait returns `OPAL_WAIT_TIMEOUT` and an out-of-date swapchain reports `OPAL_SWAPCHAIN_OUT_OF_DATE`.
+- Resource destruction and `opalDestroyDevice` remain available after loss. Stop submitting work and synchronize outstanding GPU work and host calls before destruction.
+
+After destroying the device, the application can try to create a replacement on the same instance and reuse a still-valid surface. Obtain new queues, recreate the swapchain and other device-owned resources, and restore their contents as needed.
+
 ## Vulkan
 
 ### No support for queue priorities
