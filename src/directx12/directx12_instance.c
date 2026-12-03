@@ -179,7 +179,6 @@ static Opal_Result directx12_instanceCreateDevice(Opal_Instance this, uint32_t i
 {
 	assert(this);
 	assert(device);
-	assert(index == 0);
 
 	DirectX12_Instance *instance_ptr = (DirectX12_Instance *)this;
 	IDXGIFactory2 *factory = instance_ptr->factory;
