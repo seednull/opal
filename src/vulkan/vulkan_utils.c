@@ -1432,58 +1432,14 @@ Opal_Result vulkan_helperFillDeviceInfo(VkPhysicalDevice device, Opal_DeviceInfo
 	assert(device != VK_NULL_HANDLE);
 	assert(info);
 
-	// get properties
-	VkPhysicalDevicePushDescriptorPropertiesKHR push_descriptor_properties = {0};
-	push_descriptor_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES_KHR;
-
-	VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_buffer_properties = {0};
-	descriptor_buffer_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT;
-	descriptor_buffer_properties.pNext = &push_descriptor_properties;
-
-	VkPhysicalDeviceMaintenance3Properties maintenance = {0};
-	maintenance.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES;
-	maintenance.pNext = &descriptor_buffer_properties;
-
-	VkPhysicalDeviceRayTracingPipelinePropertiesKHR raytracing_properties = {0};
-	raytracing_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
-	raytracing_properties.pNext = &maintenance;
-
-	VkPhysicalDeviceProperties2 properties = {0};
-	properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-	properties.pNext = &raytracing_properties;
-
-	vkGetPhysicalDeviceProperties2(device, &properties);
-
-	// get features
-	VkPhysicalDeviceFeatures2 features = {0};
-	features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-
-	VkPhysicalDeviceDescriptorBufferFeaturesEXT descriptor_buffer_features = {0};
-	descriptor_buffer_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT;
-
-	VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration_structure_features = {0};
-	acceleration_structure_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
-	acceleration_structure_features.pNext = &descriptor_buffer_features;
-
-	VkPhysicalDeviceRayTracingPipelineFeaturesKHR raytracing_features = {0};
-	raytracing_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
-	raytracing_features.pNext = &acceleration_structure_features;
-
-	VkPhysicalDeviceMeshShaderFeaturesEXT mesh_features = {0};
-	mesh_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
-	mesh_features.pNext = &raytracing_features;
-
-	features.pNext = &mesh_features;
-
-	vkGetPhysicalDeviceFeatures2(device, &features);
-
-	// check available device extensions
 	uint32_t num_device_extensions = 0;
 	VkResult result = vkEnumerateDeviceExtensionProperties(device, NULL, &num_device_extensions, NULL);
-	if (result != VK_SUCCESS)
+	if (result != VK_SUCCESS || num_device_extensions == 0)
 		return OPAL_VULKAN_ERROR;
 
-	VkExtensionProperties *device_extensions = malloc(sizeof(VkExtensionProperties) * num_device_extensions);
+	VkExtensionProperties *device_extensions = malloc(sizeof(*device_extensions) * num_device_extensions);
+	assert(device_extensions);
+
 	result = vkEnumerateDeviceExtensionProperties(device, NULL, &num_device_extensions, device_extensions);
 	if (result != VK_SUCCESS)
 	{
@@ -1491,29 +1447,64 @@ Opal_Result vulkan_helperFillDeviceInfo(VkPhysicalDevice device, Opal_DeviceInfo
 		return OPAL_VULKAN_ERROR;
 	}
 
-	VkBool32 has_acceleration_structure = VK_FALSE;
-	VkBool32 has_raytracing = VK_FALSE;
-	VkBool32 has_meshlet = VK_FALSE;
-	VkBool32 has_push_descriptor = VK_FALSE;
+	VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration_structure = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+	VkPhysicalDeviceRayTracingPipelineFeaturesKHR raytracing = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR};
+	VkPhysicalDeviceMeshShaderFeaturesEXT mesh = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
+	VkPhysicalDeviceDescriptorBufferFeaturesEXT descriptor_buffer = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT};
 
-	for (uint32_t i = 0; i < num_device_extensions; ++i)
+	VkPhysicalDeviceRayTracingPipelinePropertiesKHR raytracing_properties = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR};
+	VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_buffer_properties = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT};
+	VkPhysicalDevicePushDescriptorPropertiesKHR push_descriptor_properties = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES_KHR};
+	VkPhysicalDeviceMaintenance3Properties maintenance = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
+
+	typedef struct Vulkan_DeviceInfoExtension_t
 	{
-		const char *device_extension_name = device_extensions[i].extensionName;
+		const char *name;
+		VkBaseOutStructure *features;
+		VkBaseOutStructure *properties;
+	} Vulkan_DeviceInfoExtension;
 
-		if (strcmp(device_extension_name, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) == 0)
-			has_acceleration_structure = acceleration_structure_features.accelerationStructure;
+	const Vulkan_DeviceInfoExtension optional_extensions[] =
+	{
+		{ VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, (VkBaseOutStructure *)&acceleration_structure, NULL },
+		{ VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME, (VkBaseOutStructure *)&raytracing, (VkBaseOutStructure *)&raytracing_properties },
+		{ VK_EXT_MESH_SHADER_EXTENSION_NAME, (VkBaseOutStructure *)&mesh, NULL },
+		{ VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME, (VkBaseOutStructure *)&descriptor_buffer, (VkBaseOutStructure *)&descriptor_buffer_properties },
+		{ VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, NULL, (VkBaseOutStructure *)&push_descriptor_properties },
+	};
+	const uint32_t num_optional_extensions = sizeof(optional_extensions) / sizeof(optional_extensions[0]);
 
-		if (strcmp(device_extension_name, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME) == 0)
-			has_raytracing = raytracing_features.rayTracingPipeline;
+	VkPhysicalDeviceFeatures2 features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+	VkPhysicalDeviceProperties2 properties = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &maintenance};
 
-		if (strcmp(device_extension_name, VK_EXT_MESH_SHADER_EXTENSION_NAME) == 0)
-			has_meshlet = mesh_features.meshShader && mesh_features.taskShader;
+	for (uint32_t i = 0; i < num_optional_extensions; ++i)
+	{
+		const Vulkan_DeviceInfoExtension *extension = &optional_extensions[i];
+		for (uint32_t j = 0; j < num_device_extensions; ++j)
+		{
+			if (strcmp(extension->name, device_extensions[j].extensionName) != 0)
+				continue;
 
-		if (strcmp(device_extension_name, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME) == 0)
-			has_push_descriptor = descriptor_buffer_features.descriptorBufferPushDescriptors && descriptor_buffer_properties.bufferlessPushDescriptors;
+			if (extension->features)
+			{
+				extension->features->pNext = features.pNext;
+				features.pNext = extension->features;
+			}
+
+			if (extension->properties)
+			{
+				extension->properties->pNext = properties.pNext;
+				properties.pNext = extension->properties;
+			}
+
+			break;
+		}
 	}
 
 	free(device_extensions);
+
+	vkGetPhysicalDeviceFeatures2(device, &features);
+	vkGetPhysicalDeviceProperties2(device, &properties);
 
 	// fill basic info
 	memset(info, 0, sizeof(Opal_DeviceInfo));
@@ -1543,8 +1534,8 @@ Opal_Result vulkan_helperFillDeviceInfo(VkPhysicalDevice device, Opal_DeviceInfo
 	info->features.tessellation_shader = (features.features.tessellationShader == VK_TRUE);
 	info->features.geometry_shader = (features.features.geometryShader == VK_TRUE);
 	info->features.compute_pipeline = 1;
-	info->features.meshlet_pipeline = (has_meshlet == VK_TRUE);
-	info->features.raytrace_pipeline = has_raytracing && has_acceleration_structure;
+	info->features.meshlet_pipeline = mesh.meshShader && mesh.taskShader;
+	info->features.raytrace_pipeline = raytracing.rayTracingPipeline && acceleration_structure.accelerationStructure;
 	info->features.texture_compression_etc2 = (features.features.textureCompressionETC2 == VK_TRUE);
 	info->features.texture_compression_astc = (features.features.textureCompressionASTC_LDR == VK_TRUE);
 	info->features.texture_compression_bc = (features.features.textureCompressionBC == VK_TRUE);
@@ -1561,7 +1552,7 @@ Opal_Result vulkan_helperFillDeviceInfo(VkPhysicalDevice device, Opal_DeviceInfo
 
 	info->limits.max_descriptor_sets = properties.properties.limits.maxBoundDescriptorSets;
 
-	if (has_push_descriptor == VK_TRUE)
+	if (descriptor_buffer.descriptorBufferPushDescriptors && descriptor_buffer_properties.bufferlessPushDescriptors)
 	{
 		uint32_t max_uniform_buffers = min(properties.properties.limits.maxPerStageDescriptorUniformBuffers, properties.properties.limits.maxDescriptorSetUniformBuffers);
 		uint32_t max_storage_buffers = min(properties.properties.limits.maxPerStageDescriptorStorageBuffers, properties.properties.limits.maxDescriptorSetStorageBuffers);
