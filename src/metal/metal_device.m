@@ -1587,6 +1587,9 @@ static Opal_Result metal_deviceCreateGraphicsPipeline(Opal_Device this, const Op
 		NSError *error = nil;
 		metal_render_pipeline = [device_ptr->device newRenderPipelineStateWithDescriptor: info error: &error];
 
+		for (uint32_t i = 0; i < 2; ++i)
+			[metal_shader_functions[i] release];
+
 		if (!metal_render_pipeline)
 			return OPAL_METAL_ERROR;
 
@@ -1690,6 +1693,8 @@ static Opal_Result metal_deviceCreateComputePipeline(Opal_Device this, const Opa
 
 		NSError *error = nil;
 		metal_compute_pipeline = [device_ptr->device newComputePipelineStateWithFunction: shader_function error: &error];
+
+		[shader_function release];
 
 		if (!metal_compute_pipeline)
 			return OPAL_METAL_ERROR;
