@@ -2643,31 +2643,31 @@ static Opal_Result vulkan_deviceCreateMeshletPipeline(Opal_Device this, const Op
 	VkPipelineCache vulkan_pipeline_cache = VK_NULL_HANDLE;
 
 	// shaders
-	Opal_Shader shaders[5] =
+	Opal_Shader shaders[3] =
 	{
 		desc->mesh_function.shader,
 		desc->task_function.shader,
 		desc->fragment_function.shader,
 	};
 
-	const char *names[5] =
+	const char *names[3] =
 	{
 		desc->mesh_function.name,
 		desc->task_function.name,
 		desc->fragment_function.name,
 	};
 
-	VkShaderStageFlagBits shader_stages[5] =
+	VkShaderStageFlagBits shader_stages[3] =
 	{
 		VK_SHADER_STAGE_MESH_BIT_EXT,
 		VK_SHADER_STAGE_TASK_BIT_EXT,
 		VK_SHADER_STAGE_FRAGMENT_BIT,
 	};
 
-	VkPipelineShaderStageCreateInfo shader_infos[5];
+	VkPipelineShaderStageCreateInfo shader_infos[3];
 	uint32_t num_shaders = 0;
 
-	for (uint32_t i = 0; i < 5; ++i)
+	for (uint32_t i = 0; i < 3; ++i)
 	{
 		Vulkan_Shader *shader_ptr = (Vulkan_Shader *)opal_poolGetElement(&device_ptr->shaders, (Opal_PoolHandle)shaders[i]);
 		if (shader_ptr == NULL)
