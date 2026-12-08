@@ -49,15 +49,15 @@ public:
 		static Opal_TextureDesc texture_desc =
 		{
 			OPAL_TEXTURE_TYPE_2D,
-			OPAL_FORMAT_RGBA8_UNORM,
+			OPAL_TEXTURE_FORMAT_RGBA8_UNORM,
 			128,
 			128,
 			1,
 			1,
 			1,
 			OPAL_SAMPLES_1,
-			(Opal_TextureUsageFlags)OPAL_TEXTURE_USAGE_SHADER_SAMPLED,
 			OPAL_ALLOCATION_HINT_AUTO,
+			OPAL_TEXTURE_USAGE_FRAGMENT_SHADER_SAMPLED,
 		};
 
 		for (auto _ : state)
@@ -81,23 +81,24 @@ public:
 		static Opal_TextureDesc texture_desc =
 		{
 			OPAL_TEXTURE_TYPE_2D,
-			OPAL_FORMAT_RGBA8_UNORM,
+			OPAL_TEXTURE_FORMAT_RGBA8_UNORM,
 			128,
 			128,
 			1,
 			1,
 			1,
 			OPAL_SAMPLES_1,
-			(Opal_TextureUsageFlags)OPAL_TEXTURE_USAGE_SHADER_SAMPLED,
 			OPAL_ALLOCATION_HINT_AUTO,
+			OPAL_TEXTURE_USAGE_FRAGMENT_SHADER_SAMPLED,
 		};
 
 		static Opal_BufferDesc buffer_desc =
 		{
-			(Opal_BufferUsageFlags)(OPAL_BUFFER_USAGE_UNIFORM),
 			512,
 			OPAL_ALLOCATION_MEMORY_TYPE_DEVICE_LOCAL,
 			OPAL_ALLOCATION_HINT_AUTO,
+			OPAL_BUFFER_USAGE_UNIFORM,
+			OPAL_BUFFER_STATE_GENERIC_READ,
 		};
 
 		for (auto _ : state)
