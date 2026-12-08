@@ -5,8 +5,8 @@
             "name": "msvc2022-common",
             "hidden": true,
             "generator": "Visual Studio 17 2022",
-            "binaryDir": "${workspaceFolder}/build",
-            "installDir": "${workspaceFolder}/build"
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "installDir": "${sourceDir}/build"
         },
         {
             "name": "msvc2022-x64",
@@ -16,11 +16,25 @@
             "displayName": "Visual Studio 2022 | x64"
         },
         {
+            "name": "msvc2026-common",
+            "hidden": true,
+            "generator": "Visual Studio 18 2026",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "installDir": "${sourceDir}/build"
+        },
+        {
+            "name": "msvc2026-x64",
+            "inherits": "msvc2026-common",
+            "hidden": false,
+            "architecture": "x64",
+            "displayName": "Visual Studio 2026 | x64"
+        },
+        {
             "name": "emscripten-ninja-common",
             "hidden": true,
             "generator": "Ninja",
-            "binaryDir": "${workspaceFolder}/build",
-            "installDir": "${workspaceFolder}/build",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "installDir": "${sourceDir}/build",
             "toolchainFile": "$penv{EMROOT}/cmake/Modules/Platform/Emscripten.cmake"
         },
         {
@@ -43,44 +57,114 @@
             "name": "osx-clang-common",
             "hidden": true,
             "generator": "Unix Makefiles",
-            "binaryDir": "${workspaceFolder}/build",
-            "installDir": "${workspaceFolder}/build",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "installDir": "${sourceDir}/build",
             "cacheVariables": {
-                "C": "/usr/bin/clang",
-                "CXX": "/usr/bin/clang++"
+                "CMAKE_C_COMPILER": "/usr/bin/clang",
+                "CMAKE_CXX_COMPILER": "/usr/bin/clang++"
             }
         },
         {
-            "name": "osx-clang-x64-debug",
+            "name": "osx-clang-debug",
             "inherits": "osx-clang-common",
             "hidden": false,
-            "displayName": "OSX Debug | x64",
+            "displayName": "macOS Clang | Debug",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug"
             }
         },
         {
-            "name": "osx-clang-x64-release",
+            "name": "osx-clang-release",
             "inherits": "osx-clang-common",
             "hidden": false,
-            "displayName": "OSX Release | x64",
+            "displayName": "macOS Clang | Release",
             "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "linux-common",
+            "hidden": true,
+            "generator": "Unix Makefiles",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "installDir": "${sourceDir}/build",
+            "cacheVariables": {
+                "CMAKE_C_STANDARD": "99",
+                "CMAKE_C_STANDARD_REQUIRED": "ON",
+                "CMAKE_C_EXTENSIONS": "OFF"
+            }
+        },
+        {
+            "name": "linux-gcc-debug",
+            "inherits": "linux-common",
+            "hidden": false,
+            "displayName": "Linux GCC | Debug",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "gcc",
+                "CMAKE_CXX_COMPILER": "g++",
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "linux-gcc-release",
+            "inherits": "linux-common",
+            "hidden": false,
+            "displayName": "Linux GCC | Release",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "gcc",
+                "CMAKE_CXX_COMPILER": "g++",
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "linux-clang-debug",
+            "inherits": "linux-common",
+            "hidden": false,
+            "displayName": "Linux Clang | Debug",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "linux-clang-release",
+            "inherits": "linux-common",
+            "hidden": false,
+            "displayName": "Linux Clang | Release",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
                 "CMAKE_BUILD_TYPE": "Release"
             }
         }
     ],
     "buildPresets": [
         {
-            "name": "build-windows-debug",
+            "name": "build-msvc2022-x64-debug",
             "hidden": false,
             "configurePreset": "msvc2022-x64",
             "configuration": "Debug",
             "targets": ["all_build", "install"]
         },
         {
-            "name": "build-windows-release",
+            "name": "build-msvc2022-x64-release",
             "hidden": false,
             "configurePreset": "msvc2022-x64",
+            "configuration": "Release",
+            "targets": ["all_build", "install"]
+        },
+        {
+            "name": "build-msvc2026-x64-debug",
+            "hidden": false,
+            "configurePreset": "msvc2026-x64",
+            "configuration": "Debug",
+            "targets": ["all_build", "install"]
+        },
+        {
+            "name": "build-msvc2026-x64-release",
+            "hidden": false,
+            "configurePreset": "msvc2026-x64",
             "configuration": "Release",
             "targets": ["all_build", "install"]
         },
@@ -99,13 +183,37 @@
         {
             "name": "build-osx-debug",
             "hidden": false,
-            "configurePreset": "osx-clang-x64-debug",
+            "configurePreset": "osx-clang-debug",
             "targets": ["all", "install"]
         },
         {
             "name": "build-osx-release",
             "hidden": false,
-            "configurePreset": "osx-clang-x64-release",
+            "configurePreset": "osx-clang-release",
+            "targets": ["all", "install"]
+        },
+        {
+            "name": "build-linux-gcc-debug",
+            "hidden": false,
+            "configurePreset": "linux-gcc-debug",
+            "targets": ["all", "install"]
+        },
+        {
+            "name": "build-linux-gcc-release",
+            "hidden": false,
+            "configurePreset": "linux-gcc-release",
+            "targets": ["all", "install"]
+        },
+        {
+            "name": "build-linux-clang-debug",
+            "hidden": false,
+            "configurePreset": "linux-clang-debug",
+            "targets": ["all", "install"]
+        },
+        {
+            "name": "build-linux-clang-release",
+            "hidden": false,
+            "configurePreset": "linux-clang-release",
             "targets": ["all", "install"]
         }
     ]
