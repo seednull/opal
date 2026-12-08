@@ -81,6 +81,15 @@ endif()
 # ==================================================================================================
 # Sub-projects
 # ==================================================================================================
+if (NOT TARGET crust::crust)
+	include(FetchContent)
+	FetchContent_Declare(crust
+		GIT_REPOSITORY https://github.com/seednull/crust.git
+		GIT_TAG 11f0dc9a694be8ed56f836c5a3fb4044a1ae704f
+	)
+	FetchContent_MakeAvailable(crust)
+endif()
+
 add_subdirectory(src)
 
 if (OPAL_BUILD_TESTS)
