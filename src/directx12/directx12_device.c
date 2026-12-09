@@ -5789,6 +5789,14 @@ static Opal_DeviceTable device_vtbl =
 
 /*
  */
+Opal_Result directx12_opalGetDeviceTable(Opal_DeviceTable *device_table)
+{
+	assert(device_table);
+
+	memcpy(device_table, &device_vtbl, sizeof(Opal_DeviceTable));
+	return OPAL_SUCCESS;
+}
+
 Opal_Result directx12_deviceInitialize(DirectX12_Device *device_ptr, DirectX12_Instance *instance_ptr, IDXGIAdapter1 *adapter, ID3D12Device *device)
 {
 	assert(instance_ptr);

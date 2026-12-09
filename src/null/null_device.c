@@ -1137,6 +1137,14 @@ Opal_Result null_fillDeviceInfo(Opal_DeviceInfo *info)
 	return OPAL_SUCCESS;
 }
 
+Opal_Result null_opalGetDeviceTable(Opal_DeviceTable *device_table)
+{
+	assert(device_table);
+
+	memcpy(device_table, &device_vtbl, sizeof(Opal_DeviceTable));
+	return OPAL_SUCCESS;
+}
+
 Opal_Result null_deviceInitialize(Null_Device *device_ptr, Null_Instance *instance_ptr)
 {
 	assert(instance_ptr);

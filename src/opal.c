@@ -1,91 +1,98 @@
 #include "opal_internal.h"
 
-#include <assert.h>
 #include <string.h>
+#include <assert.h>
 
-/*
- */
-typedef struct Opal_InstanceInternal_t
+static const Opal_ApiTable api_tables[OPAL_API_ENUM_MAX] =
 {
-	Opal_InstanceTable *vtbl;
-} Opal_InstanceInternal;
+	{ directx12_opalGetInstanceTable, directx12_opalGetDeviceTable, directx12_opalCreateInstance },
+	{ metal_opalGetInstanceTable, metal_opalGetDeviceTable, metal_opalCreateInstance },
+	{ vulkan_opalGetInstanceTable, vulkan_opalGetDeviceTable, vulkan_opalCreateInstance },
+	{ webgpu_opalGetInstanceTable, webgpu_opalGetDeviceTable, webgpu_opalCreateInstance },
+	{ null_opalGetInstanceTable, null_opalGetDeviceTable, null_opalCreateInstance },
+};
 
-typedef struct Opal_DeviceInternal_t
+static const Opal_Api available_apis[] =
 {
-	Opal_DeviceTable *vtbl;
-} Opal_DeviceInternal;
+#if defined(OPAL_BACKEND_DIRECTX12)
+	OPAL_API_DIRECTX12,
+#endif
 
-/*
- */
+#if defined(OPAL_BACKEND_METAL)
+	OPAL_API_METAL,
+#endif
+
+#if defined(OPAL_BACKEND_VULKAN)
+	OPAL_API_VULKAN,
+#endif
+
+#if defined(OPAL_BACKEND_WEBGPU)
+	OPAL_API_WEBGPU,
+#endif
+
+	OPAL_API_NULL,
+};
+
+static const uint32_t available_api_count = (uint32_t)(sizeof(available_apis) / sizeof(available_apis[0]));
+
+Opal_Api opalDefaultApi(void)
+{
+	return available_apis[0];
+}
+
+Opal_Result opalEnumerateApis(uint32_t *api_count, Opal_Api *apis)
+{
+	if (api_count == NULL)
+		return OPAL_INVALID_OUTPUT_ARGUMENT;
+
+	*api_count = available_api_count;
+
+	if (apis != NULL)
+		memcpy(apis, available_apis, sizeof(Opal_Api) * available_api_count);
+
+	return OPAL_SUCCESS;
+}
+
+Opal_Result opalGetApiTable(Opal_Api api, Opal_ApiTable *api_table)
+{
+	if (api_table == NULL)
+		return OPAL_INVALID_OUTPUT_ARGUMENT;
+
+	if (api < 0 || api >= OPAL_API_ENUM_MAX)
+		return OPAL_NOT_SUPPORTED;
+
+	*api_table = api_tables[api];
+	return OPAL_SUCCESS;
+}
+
+Opal_Result opalGetInstanceTable(Opal_Api api, Opal_InstanceTable *instance_table)
+{
+	Opal_ApiTable api_table;
+	Opal_Result result = opalGetApiTable(api, &api_table);
+	if (result != OPAL_SUCCESS)
+		return result;
+
+	return api_table.getInstanceTable(instance_table);
+}
+
+Opal_Result opalGetDeviceTable(Opal_Api api, Opal_DeviceTable *device_table)
+{
+	Opal_ApiTable api_table;
+	Opal_Result result = opalGetApiTable(api, &api_table);
+	if (result != OPAL_SUCCESS)
+		return result;
+
+	return api_table.getDeviceTable(device_table);
+}
+
 Opal_Result opalCreateInstance(Opal_Api api, const Opal_InstanceDesc *desc, Opal_Instance *instance)
 {
-	switch (api)
-	{
-		case OPAL_API_VULKAN: return vulkan_opalCreateInstance(desc, instance);
-		case OPAL_API_DIRECTX12: return directx12_opalCreateInstance(desc, instance);
-		case OPAL_API_METAL: return metal_opalCreateInstance(desc, instance);
-		case OPAL_API_WEBGPU: return webgpu_opalCreateInstance(desc, instance);
-		case OPAL_API_NULL: return null_opalCreateInstance(desc, instance);
+	Opal_ApiTable api_table;
+	Opal_Result result = opalGetApiTable(api, &api_table);
+	if (result != OPAL_SUCCESS)
+		return result;
 
-		case OPAL_API_AUTO:
-		{
-			Opal_Result result = OPAL_NOT_SUPPORTED;
-
-#if OPAL_BACKEND_DIRECTX12
-			if (result != OPAL_SUCCESS)
-				result = directx12_opalCreateInstance(desc, instance);
-#endif
-
-#if OPAL_BACKEND_VULKAN
-			if (result != OPAL_SUCCESS)
-				result = vulkan_opalCreateInstance(desc, instance);
-#endif
-
-#if OPAL_BACKEND_METAL
-			if (result != OPAL_SUCCESS)
-				result = metal_opalCreateInstance(desc, instance);
-#endif
-
-#if OPAL_BACKEND_WEBGPU
-			if (result != OPAL_SUCCESS)
-				result = webgpu_opalCreateInstance(desc, instance);
-#endif
-
-			return result;
-		}
-
-		default: return OPAL_NOT_SUPPORTED;
-	}
-}
-
-Opal_Result opalGetInstanceTable(Opal_Instance instance, Opal_InstanceTable *instance_table)
-{
-	if (instance == OPAL_NULL_HANDLE)
-		return OPAL_INVALID_INSTANCE;
-
-	if (instance_table == NULL)
-		return OPAL_INVALID_OUTPUT_ARGUMENT;
-
-	Opal_InstanceInternal *ptr = (Opal_InstanceInternal *)instance;
-	assert(ptr->vtbl);
-
-	memcpy(instance_table, ptr->vtbl, sizeof(Opal_InstanceTable));
-	return OPAL_SUCCESS;
-}
-
-Opal_Result opalGetDeviceTable(Opal_Device device, Opal_DeviceTable *device_table)
-{
-	if (device == OPAL_NULL_HANDLE)
-		return OPAL_INVALID_DEVICE;
-
-	if (device_table == NULL)
-		return OPAL_INVALID_OUTPUT_ARGUMENT;
-
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)device;
-	assert(ptr->vtbl);
-
-	memcpy(device_table, ptr->vtbl, sizeof(Opal_DeviceTable));
-	return OPAL_SUCCESS;
+	return api_table.createInstance(desc, instance);
 }
 
 /*
@@ -95,7 +102,7 @@ Opal_Result opalEnumerateDevices(Opal_Instance instance, uint32_t *device_count,
 	if (instance == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_INSTANCE;
 
-	Opal_InstanceInternal *ptr = (Opal_InstanceInternal *)instance;
+	Opal_InstanceHeader *ptr = (Opal_InstanceHeader *)instance;
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->enumerateDevices);
 
@@ -109,7 +116,7 @@ Opal_Result opalCreateSurface(Opal_Instance instance, void *handle, Opal_Surface
 	if (instance == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_INSTANCE;
 
-	Opal_InstanceInternal *ptr = (Opal_InstanceInternal *)instance;
+	Opal_InstanceHeader *ptr = (Opal_InstanceHeader *)instance;
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createSurface);
 
@@ -121,7 +128,7 @@ Opal_Result opalCreateDevice(Opal_Instance instance, uint32_t index, Opal_Device
 	if (instance == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_INSTANCE;
 
-	Opal_InstanceInternal *ptr = (Opal_InstanceInternal *)instance;
+	Opal_InstanceHeader *ptr = (Opal_InstanceHeader *)instance;
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createDevice);
 
@@ -133,7 +140,7 @@ Opal_Result opalCreateDefaultDevice(Opal_Instance instance, Opal_DeviceHint hint
 	if (instance == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_INSTANCE;
 
-	Opal_InstanceInternal *ptr = (Opal_InstanceInternal *)instance;
+	Opal_InstanceHeader *ptr = (Opal_InstanceHeader *)instance;
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createDefaultDevice);
 
@@ -147,7 +154,7 @@ Opal_Result opalDestroySurface(Opal_Instance instance, Opal_Surface surface)
 	if (instance == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_INSTANCE;
 
-	Opal_InstanceInternal *ptr = (Opal_InstanceInternal *)instance;
+	Opal_InstanceHeader *ptr = (Opal_InstanceHeader *)instance;
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroySurface);
 
@@ -159,7 +166,7 @@ Opal_Result opalDestroyInstance(Opal_Instance instance)
 	if (instance == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_INSTANCE;
 
-	Opal_InstanceInternal *ptr = (Opal_InstanceInternal *)instance;
+	Opal_InstanceHeader *ptr = (Opal_InstanceHeader *)instance;
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyInstance);
 
@@ -173,7 +180,7 @@ Opal_Result opalGetDeviceInfo(Opal_Device device, Opal_DeviceInfo *info)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->getDeviceInfo);
 
@@ -185,7 +192,7 @@ Opal_Result opalGetDeviceQueue(Opal_Device device, Opal_DeviceEngineType engine_
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->getDeviceQueue);
 
@@ -197,7 +204,7 @@ Opal_Result opalGetAccelerationStructurePrebuildInfo(Opal_Device device, const O
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->getAccelerationStructurePrebuildInfo);
 
@@ -209,7 +216,7 @@ Opal_Result opalGetBufferTextureLayout(Opal_Device device, Opal_TextureFormat fo
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->getBufferTextureLayout);
 
@@ -221,7 +228,7 @@ Opal_Result opalGetSupportedSurfaceFormats(Opal_Device device, Opal_Surface surf
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->getSupportedSurfaceFormats);
 
@@ -233,7 +240,7 @@ Opal_Result opalGetSupportedPresentModes(Opal_Device device, Opal_Surface surfac
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->getSupportedPresentModes);
 
@@ -245,7 +252,7 @@ Opal_Result opalGetPreferredSurfaceFormat(Opal_Device device, Opal_Surface surfa
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->getPreferredSurfaceFormat);
 
@@ -257,7 +264,7 @@ Opal_Result opalGetPreferredSurfacePresentMode(Opal_Device device, Opal_Surface 
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->getPreferredSurfacePresentMode);
 
@@ -271,7 +278,7 @@ Opal_Result opalCreateSemaphore(Opal_Device device, const Opal_SemaphoreDesc *de
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createSemaphore);
 
@@ -283,7 +290,7 @@ Opal_Result opalCreateFence(Opal_Device device, Opal_Fence *fence)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createFence);
 
@@ -295,7 +302,7 @@ Opal_Result opalCreateBuffer(Opal_Device device, const Opal_BufferDesc *desc, Op
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createBuffer);
 
@@ -307,7 +314,7 @@ Opal_Result opalCreateTexture(Opal_Device device, const Opal_TextureDesc *desc, 
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createTexture);
 
@@ -319,7 +326,7 @@ Opal_Result opalCreateTextureView(Opal_Device device, const Opal_TextureViewDesc
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createTextureView);
 
@@ -331,7 +338,7 @@ Opal_Result opalCreateSampler(Opal_Device device, const Opal_SamplerDesc *desc, 
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createSampler);
 
@@ -343,7 +350,7 @@ Opal_Result opalCreateAccelerationStructure(Opal_Device device, const Opal_Accel
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createAccelerationStructure);
 
@@ -355,7 +362,7 @@ Opal_Result opalCreateShaderBindingTable(Opal_Device device, Opal_RaytracePipeli
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createShaderBindingTable);
 
@@ -367,7 +374,7 @@ Opal_Result opalCreateCommandAllocator(Opal_Device device, Opal_Queue queue, Opa
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createCommandAllocator);
 
@@ -379,7 +386,7 @@ Opal_Result opalCreateCommandBuffer(Opal_Device device, Opal_CommandAllocator co
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createCommandBuffer);
 
@@ -391,7 +398,7 @@ Opal_Result opalCreateShader(Opal_Device device, const Opal_ShaderDesc *desc, Op
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createShader);
 
@@ -403,7 +410,7 @@ Opal_Result opalCreateDescriptorHeap(Opal_Device device, const Opal_DescriptorHe
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createDescriptorHeap);
 
@@ -415,7 +422,7 @@ Opal_Result opalCreateDescriptorSetLayout(Opal_Device device, const Opal_Descrip
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createDescriptorSetLayout);
 
@@ -427,7 +434,7 @@ Opal_Result opalCreatePipelineLayout(Opal_Device device, const Opal_PipelineLayo
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createPipelineLayout);
 
@@ -439,7 +446,7 @@ Opal_Result opalCreateGraphicsPipeline(Opal_Device device, const Opal_GraphicsPi
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createGraphicsPipeline);
 
@@ -451,7 +458,7 @@ Opal_Result opalCreateMeshletPipeline(Opal_Device device, const Opal_MeshletPipe
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createMeshletPipeline);
 
@@ -463,7 +470,7 @@ Opal_Result opalCreateComputePipeline(Opal_Device device, const Opal_ComputePipe
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createComputePipeline);
 
@@ -475,7 +482,7 @@ Opal_Result opalCreateRaytracePipeline(Opal_Device device, const Opal_RaytracePi
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createRaytracePipeline);
 
@@ -487,7 +494,7 @@ Opal_Result opalCreateSwapchain(Opal_Device device, const Opal_SwapchainDesc *de
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->createSwapchain);
 
@@ -501,7 +508,7 @@ Opal_Result opalDestroySemaphore(Opal_Device device, Opal_Semaphore semaphore)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroySemaphore);
 
@@ -513,7 +520,7 @@ Opal_Result opalDestroyFence(Opal_Device device, Opal_Fence fence)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyFence);
 
@@ -525,7 +532,7 @@ Opal_Result opalDestroyBuffer(Opal_Device device, Opal_Buffer buffer)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyBuffer);
 
@@ -537,7 +544,7 @@ Opal_Result opalDestroyTexture(Opal_Device device, Opal_Texture texture)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyTexture);
 
@@ -549,7 +556,7 @@ Opal_Result opalDestroyTextureView(Opal_Device device, Opal_TextureView texture_
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyTextureView);
 
@@ -561,7 +568,7 @@ Opal_Result opalDestroySampler(Opal_Device device, Opal_Sampler sampler)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroySampler);
 
@@ -573,7 +580,7 @@ Opal_Result opalDestroyAccelerationStructure(Opal_Device device, Opal_Accelerati
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyAccelerationStructure);
 
@@ -585,7 +592,7 @@ Opal_Result opalDestroyShaderBindingTable(Opal_Device device, Opal_ShaderBinding
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyShaderBindingTable);
 
@@ -597,7 +604,7 @@ Opal_Result opalDestroyCommandAllocator(Opal_Device device, Opal_CommandAllocato
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyCommandAllocator);
 
@@ -609,7 +616,7 @@ Opal_Result opalDestroyCommandBuffer(Opal_Device device, Opal_CommandBuffer comm
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyCommandBuffer);
 
@@ -621,7 +628,7 @@ Opal_Result opalDestroyShader(Opal_Device device, Opal_Shader shader)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyShader);
 
@@ -633,7 +640,7 @@ Opal_Result opalDestroyDescriptorHeap(Opal_Device device, Opal_DescriptorHeap de
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyDescriptorHeap);
 
@@ -645,7 +652,7 @@ Opal_Result opalDestroyDescriptorSetLayout(Opal_Device device, Opal_DescriptorSe
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyDescriptorSetLayout);
 
@@ -657,7 +664,7 @@ Opal_Result opalDestroyPipelineLayout(Opal_Device device, Opal_PipelineLayout pi
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyPipelineLayout);
 
@@ -669,7 +676,7 @@ Opal_Result opalDestroyGraphicsPipeline(Opal_Device device, Opal_GraphicsPipelin
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyGraphicsPipeline);
 
@@ -681,7 +688,7 @@ Opal_Result opalDestroyComputePipeline(Opal_Device device, Opal_ComputePipeline 
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyComputePipeline);
 
@@ -693,7 +700,7 @@ Opal_Result opalDestroyRaytracePipeline(Opal_Device device, Opal_RaytracePipelin
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyRaytracePipeline);
 
@@ -705,7 +712,7 @@ Opal_Result opalDestroySwapchain(Opal_Device device, Opal_Swapchain swapchain)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroySwapchain);
 
@@ -717,7 +724,7 @@ Opal_Result opalDestroyDevice(Opal_Device device)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->destroyDevice);
 
@@ -731,7 +738,7 @@ Opal_Result opalBuildShaderBindingTable(Opal_Device device, Opal_ShaderBindingTa
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->buildShaderBindingTable);
 
@@ -743,7 +750,7 @@ Opal_Result opalBuildAccelerationStructureInstanceBuffer(Opal_Device device, con
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->buildAccelerationStructureInstanceBuffer);
 
@@ -755,7 +762,7 @@ Opal_Result opalResetCommandAllocator(Opal_Device device, Opal_CommandAllocator 
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->resetCommandAllocator);
 
@@ -767,7 +774,7 @@ Opal_Result opalAllocateDescriptorSet(Opal_Device device, const Opal_DescriptorS
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->allocateDescriptorSet);
 
@@ -779,7 +786,7 @@ Opal_Result opalFreeDescriptorSet(Opal_Device device, Opal_DescriptorSet descrip
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->freeDescriptorSet);
 
@@ -791,7 +798,7 @@ Opal_Result opalMapBuffer(Opal_Device device, Opal_Buffer buffer, void **mapped_
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->mapBuffer);
 
@@ -803,7 +810,7 @@ Opal_Result opalUnmapBuffer(Opal_Device device, Opal_Buffer buffer)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->unmapBuffer);
 
@@ -815,7 +822,7 @@ Opal_Result opalWriteBuffer(Opal_Device device, Opal_Buffer buffer, uint64_t off
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->writeBuffer);
 
@@ -827,7 +834,7 @@ Opal_Result opalUpdateDescriptorSet(Opal_Device device, Opal_DescriptorSet descr
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->updateDescriptorSet);
 
@@ -839,7 +846,7 @@ Opal_Result opalBeginCommandBuffer(Opal_Device device, Opal_CommandBuffer comman
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->beginCommandBuffer);
 
@@ -851,7 +858,7 @@ Opal_Result opalEndCommandBuffer(Opal_Device device, Opal_CommandBuffer command_
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->endCommandBuffer);
 
@@ -863,7 +870,7 @@ Opal_Result opalQuerySemaphore(Opal_Device device, Opal_Semaphore semaphore, uin
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->querySemaphore);
 
@@ -875,7 +882,7 @@ Opal_Result opalSignalSemaphore(Opal_Device device, Opal_Semaphore semaphore, ui
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->signalSemaphore);
 
@@ -887,7 +894,7 @@ Opal_Result opalWaitSemaphore(Opal_Device device, Opal_Semaphore semaphore, uint
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->waitSemaphore);
 
@@ -899,7 +906,7 @@ Opal_Result opalWaitQueue(Opal_Device device, Opal_Queue queue)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->waitQueue);
 
@@ -911,7 +918,7 @@ Opal_Result opalWaitIdle(Opal_Device device)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->waitIdle);
 
@@ -923,7 +930,7 @@ Opal_Result opalSubmit(Opal_Device device, Opal_Queue queue, const Opal_SubmitDe
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->submit);
 
@@ -935,7 +942,7 @@ Opal_Result opalAcquire(Opal_Device device, Opal_Swapchain swapchain, Opal_Textu
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->acquire);
 
@@ -947,7 +954,7 @@ Opal_Result opalPresent(Opal_Device device, Opal_Swapchain swapchain)
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->present);
 
@@ -961,7 +968,7 @@ Opal_Result opalCmdSetDescriptorHeap(Opal_Device device, Opal_CommandBuffer comm
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdSetDescriptorHeap);
 
@@ -973,7 +980,7 @@ Opal_Result opalCmdBeginGraphicsPass(Opal_Device device, Opal_CommandBuffer comm
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdBeginGraphicsPass);
 
@@ -985,7 +992,7 @@ Opal_Result opalCmdGraphicsSetPipelineLayout(Opal_Device device, Opal_CommandBuf
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdGraphicsSetPipelineLayout);
 
@@ -997,7 +1004,7 @@ Opal_Result opalCmdGraphicsSetPipeline(Opal_Device device, Opal_CommandBuffer co
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdGraphicsSetPipeline);
 
@@ -1009,7 +1016,7 @@ Opal_Result opalCmdGraphicsSetDescriptorSet(Opal_Device device, Opal_CommandBuff
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdGraphicsSetDescriptorSet);
 
@@ -1021,7 +1028,7 @@ Opal_Result opalCmdGraphicsSetDynamicDescriptorSet(Opal_Device device, Opal_Comm
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdGraphicsSetDynamicDescriptorSet);
 
@@ -1033,7 +1040,7 @@ Opal_Result opalCmdGraphicsSetVertexBuffers(Opal_Device device, Opal_CommandBuff
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdGraphicsSetVertexBuffers);
 
@@ -1045,7 +1052,7 @@ Opal_Result opalCmdGraphicsSetIndexBuffer(Opal_Device device, Opal_CommandBuffer
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdGraphicsSetIndexBuffer);
 
@@ -1057,7 +1064,7 @@ Opal_Result opalCmdGraphicsSetViewport(Opal_Device device, Opal_CommandBuffer co
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdGraphicsSetViewport);
 
@@ -1069,7 +1076,7 @@ Opal_Result opalCmdGraphicsSetScissor(Opal_Device device, Opal_CommandBuffer com
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdGraphicsSetScissor);
 
@@ -1081,7 +1088,7 @@ Opal_Result opalCmdGraphicsDraw(Opal_Device device, Opal_CommandBuffer command_b
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdGraphicsDraw);
 
@@ -1093,7 +1100,7 @@ Opal_Result opalCmdGraphicsDrawIndexed(Opal_Device device, Opal_CommandBuffer co
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdGraphicsDrawIndexed);
 
@@ -1105,7 +1112,7 @@ Opal_Result opalCmdGraphicsMeshletDispatch(Opal_Device device, Opal_CommandBuffe
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdGraphicsMeshletDispatch);
 
@@ -1117,7 +1124,7 @@ Opal_Result opalCmdEndGraphicsPass(Opal_Device device, Opal_CommandBuffer comman
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdEndGraphicsPass);
 
@@ -1129,7 +1136,7 @@ Opal_Result opalCmdBeginComputePass(Opal_Device device, Opal_CommandBuffer comma
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdBeginComputePass);
 
@@ -1141,7 +1148,7 @@ Opal_Result opalCmdComputeSetPipelineLayout(Opal_Device device, Opal_CommandBuff
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdComputeSetPipelineLayout);
 
@@ -1153,7 +1160,7 @@ Opal_Result opalCmdComputeSetPipeline(Opal_Device device, Opal_CommandBuffer com
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdComputeSetPipeline);
 
@@ -1165,7 +1172,7 @@ Opal_Result opalCmdComputeSetDescriptorSet(Opal_Device device, Opal_CommandBuffe
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdComputeSetDescriptorSet);
 
@@ -1177,7 +1184,7 @@ Opal_Result opalCmdComputeSetDynamicDescriptorSet(Opal_Device device, Opal_Comma
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdComputeSetDynamicDescriptorSet);
 
@@ -1189,7 +1196,7 @@ Opal_Result opalCmdComputeMemoryBarrier(Opal_Device device, Opal_CommandBuffer c
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdComputeMemoryBarrier);
 
@@ -1201,7 +1208,7 @@ Opal_Result opalCmdComputeDispatch(Opal_Device device, Opal_CommandBuffer comman
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdComputeDispatch);
 
@@ -1213,7 +1220,7 @@ Opal_Result opalCmdEndComputePass(Opal_Device device, Opal_CommandBuffer command
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdEndComputePass);
 
@@ -1225,7 +1232,7 @@ Opal_Result opalCmdBeginRaytracePass(Opal_Device device, Opal_CommandBuffer comm
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdBeginRaytracePass);
 
@@ -1237,7 +1244,7 @@ Opal_Result opalCmdRaytraceSetPipelineLayout(Opal_Device device, Opal_CommandBuf
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdRaytraceSetPipelineLayout);
 
@@ -1249,7 +1256,7 @@ Opal_Result opalCmdRaytraceSetPipeline(Opal_Device device, Opal_CommandBuffer co
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdRaytraceSetPipeline);
 
@@ -1261,7 +1268,7 @@ Opal_Result opalCmdRaytraceSetDescriptorSet(Opal_Device device, Opal_CommandBuff
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdRaytraceSetDescriptorSet);
 
@@ -1273,7 +1280,7 @@ Opal_Result opalCmdRaytraceSetDynamicDescriptorSet(Opal_Device device, Opal_Comm
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdRaytraceSetDynamicDescriptorSet);
 
@@ -1285,7 +1292,7 @@ Opal_Result opalCmdRaytraceSetShaderBindingTable(Opal_Device device, Opal_Comman
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdRaytraceSetShaderBindingTable);
 
@@ -1297,7 +1304,7 @@ Opal_Result opalCmdRaytraceMemoryBarrier(Opal_Device device, Opal_CommandBuffer 
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdRaytraceMemoryBarrier);
 
@@ -1309,7 +1316,7 @@ Opal_Result opalCmdRaytraceDispatch(Opal_Device device, Opal_CommandBuffer comma
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdRaytraceDispatch);
 
@@ -1321,7 +1328,7 @@ Opal_Result opalCmdEndRaytracePass(Opal_Device device, Opal_CommandBuffer comman
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdEndRaytracePass);
 
@@ -1333,7 +1340,7 @@ Opal_Result opalCmdBeginCopyPass(Opal_Device device, Opal_CommandBuffer command_
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdBeginCopyPass);
 
@@ -1345,7 +1352,7 @@ Opal_Result opalCmdCopyBufferToBuffer(Opal_Device device, Opal_CommandBuffer com
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdCopyBufferToBuffer);
 
@@ -1357,7 +1364,7 @@ Opal_Result opalCmdCopyBufferToTexture(Opal_Device device, Opal_CommandBuffer co
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdCopyBufferToTexture);
 
@@ -1369,7 +1376,7 @@ Opal_Result opalCmdCopyTextureToBuffer(Opal_Device device, Opal_CommandBuffer co
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdCopyTextureToBuffer);
 
@@ -1381,7 +1388,7 @@ Opal_Result opalCmdCopyTextureToTexture(Opal_Device device, Opal_CommandBuffer c
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdCopyTextureToTexture);
 
@@ -1393,7 +1400,7 @@ Opal_Result opalCmdEndCopyPass(Opal_Device device, Opal_CommandBuffer command_bu
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdEndCopyPass);
 
@@ -1405,7 +1412,7 @@ Opal_Result opalCmdBeginAccelerationStructurePass(Opal_Device device, Opal_Comma
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdBeginAccelerationStructurePass);
 
@@ -1417,7 +1424,7 @@ Opal_Result opalCmdAccelerationStructureBuild(Opal_Device device, Opal_CommandBu
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdAccelerationStructureBuild);
 
@@ -1429,7 +1436,7 @@ Opal_Result opalCmdAccelerationStructureCopy(Opal_Device device, Opal_CommandBuf
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdAccelerationStructureCopy);
 
@@ -1441,7 +1448,7 @@ Opal_Result opalCmdEndAccelerationStructurePass(Opal_Device device, Opal_Command
 	if (device == OPAL_NULL_HANDLE)
 		return OPAL_INVALID_DEVICE;
 
-	Opal_DeviceInternal *ptr = (Opal_DeviceInternal *)(device);
+	Opal_DeviceHeader *ptr = (Opal_DeviceHeader *)(device);
 	assert(ptr->vtbl);
 	assert(ptr->vtbl->cmdEndAccelerationStructurePass);
 

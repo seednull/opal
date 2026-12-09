@@ -4468,6 +4468,14 @@ static Opal_DeviceTable device_vtbl =
 
 /*
  */
+Opal_Result metal_opalGetDeviceTable(Opal_DeviceTable *device_table)
+{
+	assert(device_table);
+
+	memcpy(device_table, &device_vtbl, sizeof(Opal_DeviceTable));
+	return OPAL_SUCCESS;
+}
+
 Opal_Result metal_deviceInitialize(Metal_Device *device_ptr, Metal_Instance *instance_ptr, id<MTLDevice> metal_device)
 {
 	assert(instance_ptr);

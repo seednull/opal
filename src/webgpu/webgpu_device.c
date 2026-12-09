@@ -3358,6 +3358,14 @@ static Opal_DeviceTable device_vtbl =
 
 /*
  */
+Opal_Result webgpu_opalGetDeviceTable(Opal_DeviceTable *device_table)
+{
+	assert(device_table);
+
+	memcpy(device_table, &device_vtbl, sizeof(Opal_DeviceTable));
+	return OPAL_SUCCESS;
+}
+
 Opal_Result webgpu_deviceInitialize(WebGPU_Device *device_ptr, WebGPU_Instance *instance_ptr, WGPUAdapter adapter, WGPUDevice device, WGPUQueue queue)
 {
 	assert(device_ptr);

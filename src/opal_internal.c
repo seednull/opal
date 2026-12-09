@@ -181,26 +181,22 @@ Opal_TextureFormat opal_formatToPlaneCopyFormat(Opal_TextureFormat format, uint3
 
 #if !defined(OPAL_BACKEND_DIRECTX12)
 
-Opal_Result directx12_opalCreateInstance(const Opal_InstanceDesc *desc, Opal_Instance *instance)
+Opal_Result directx12_opalGetInstanceTable(Opal_InstanceTable *instance_table)
 {
-	assert(desc);
-	assert(instance);
-
-	OPAL_UNUSED(desc);
-	OPAL_UNUSED(instance);
+	OPAL_UNUSED(instance_table);
 
 	return OPAL_NOT_SUPPORTED;
 }
 
-#endif
-
-#if !defined(OPAL_BACKEND_WEBGPU)
-
-Opal_Result webgpu_opalCreateInstance(const Opal_InstanceDesc *desc, Opal_Instance *instance)
+Opal_Result directx12_opalGetDeviceTable(Opal_DeviceTable *device_table)
 {
-	assert(desc);
-	assert(instance);
+	OPAL_UNUSED(device_table);
 
+	return OPAL_NOT_SUPPORTED;
+}
+
+Opal_Result directx12_opalCreateInstance(const Opal_InstanceDesc *desc, Opal_Instance *instance)
+{
 	OPAL_UNUSED(desc);
 	OPAL_UNUSED(instance);
 
@@ -211,11 +207,22 @@ Opal_Result webgpu_opalCreateInstance(const Opal_InstanceDesc *desc, Opal_Instan
 
 #if !defined(OPAL_BACKEND_VULKAN)
 
+Opal_Result vulkan_opalGetInstanceTable(Opal_InstanceTable *instance_table)
+{
+	OPAL_UNUSED(instance_table);
+
+	return OPAL_NOT_SUPPORTED;
+}
+
+Opal_Result vulkan_opalGetDeviceTable(Opal_DeviceTable *device_table)
+{
+	OPAL_UNUSED(device_table);
+
+	return OPAL_NOT_SUPPORTED;
+}
+
 Opal_Result vulkan_opalCreateInstance(const Opal_InstanceDesc *desc, Opal_Instance *instance)
 {
-	assert(desc);
-	assert(instance);
-
 	OPAL_UNUSED(desc);
 	OPAL_UNUSED(instance);
 
@@ -226,11 +233,48 @@ Opal_Result vulkan_opalCreateInstance(const Opal_InstanceDesc *desc, Opal_Instan
 
 #if !defined(OPAL_BACKEND_METAL)
 
+Opal_Result metal_opalGetInstanceTable(Opal_InstanceTable *instance_table)
+{
+	OPAL_UNUSED(instance_table);
+
+	return OPAL_NOT_SUPPORTED;
+}
+
+Opal_Result metal_opalGetDeviceTable(Opal_DeviceTable *device_table)
+{
+	OPAL_UNUSED(device_table);
+
+	return OPAL_NOT_SUPPORTED;
+}
+
 Opal_Result metal_opalCreateInstance(const Opal_InstanceDesc *desc, Opal_Instance *instance)
 {
-	assert(desc);
-	assert(instance);
+	OPAL_UNUSED(desc);
+	OPAL_UNUSED(instance);
 
+	return OPAL_NOT_SUPPORTED;
+}
+
+#endif
+
+#if !defined(OPAL_BACKEND_WEBGPU)
+
+Opal_Result webgpu_opalGetInstanceTable(Opal_InstanceTable *instance_table)
+{
+	OPAL_UNUSED(instance_table);
+
+	return OPAL_NOT_SUPPORTED;
+}
+
+Opal_Result webgpu_opalGetDeviceTable(Opal_DeviceTable *device_table)
+{
+	OPAL_UNUSED(device_table);
+
+	return OPAL_NOT_SUPPORTED;
+}
+
+Opal_Result webgpu_opalCreateInstance(const Opal_InstanceDesc *desc, Opal_Instance *instance)
+{
 	OPAL_UNUSED(desc);
 	OPAL_UNUSED(instance);
 

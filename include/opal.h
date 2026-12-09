@@ -121,13 +121,11 @@ typedef enum Opal_Result_t
 
 typedef enum Opal_Api_t
 {
-	OPAL_API_VULKAN = 0,
-	OPAL_API_DIRECTX12,
+	OPAL_API_DIRECTX12 = 0,
 	OPAL_API_METAL,
+	OPAL_API_VULKAN,
 	OPAL_API_WEBGPU,
 	OPAL_API_NULL,
-
-	OPAL_API_AUTO,
 
 	OPAL_API_ENUM_MAX,
 	OPAL_API_ENUM_FORCE32 = 0x7FFFFFFF,
@@ -1463,6 +1461,13 @@ typedef struct Opal_SubmitDesc_t
 } Opal_SubmitDesc;
 
 // Function pointers
+typedef struct Opal_InstanceTable_t Opal_InstanceTable;
+typedef struct Opal_DeviceTable_t Opal_DeviceTable;
+
+typedef Opal_Result (*PFN_opalGetInstanceTable)(Opal_InstanceTable *instance_table);
+typedef Opal_Result (*PFN_opalGetDeviceTable)(Opal_DeviceTable *device_table);
+typedef Opal_Result (*PFN_opalCreateInstance)(const Opal_InstanceDesc *desc, Opal_Instance *instance);
+
 typedef Opal_Result (*PFN_opalEnumerateDevices)(Opal_Instance instance, uint32_t *device_count, Opal_DeviceInfo *infos);
 
 typedef Opal_Result (*PFN_opalCreateSurface)(Opal_Instance instance, void *handle, Opal_Surface *surface);
@@ -1587,6 +1592,14 @@ typedef Opal_Result (*PFN_opalCmdBeginAccelerationStructurePass)(Opal_Device dev
 typedef Opal_Result (*PFN_opalCmdAccelerationStructureBuild)(Opal_Device device, Opal_CommandBuffer command_buffer, const Opal_AccelerationStructureBuildDesc *desc);
 typedef Opal_Result (*PFN_opalCmdAccelerationStructureCopy)(Opal_Device device, Opal_CommandBuffer command_buffer, const Opal_AccelerationStructureCopyDesc *desc);
 typedef Opal_Result (*PFN_opalCmdEndAccelerationStructurePass)(Opal_Device device, Opal_CommandBuffer command_buffer, const Opal_PassBarriersDesc *barriers);
+
+typedef struct Opal_ApiTable_t
+{
+	PFN_opalGetInstanceTable getInstanceTable;
+	PFN_opalGetDeviceTable getDeviceTable;
+
+	PFN_opalCreateInstance createInstance;
+} Opal_ApiTable;
 
 typedef struct Opal_InstanceTable_t
 {
@@ -1719,11 +1732,26 @@ typedef struct Opal_DeviceTable_t
 	PFN_opalCmdEndAccelerationStructurePass cmdEndAccelerationStructurePass;
 } Opal_DeviceTable;
 
+typedef struct Opal_InstanceHeader_t
+{
+	Opal_InstanceTable *vtbl;
+} Opal_InstanceHeader;
+
+typedef struct Opal_DeviceHeader_t
+{
+	Opal_DeviceTable *vtbl;
+} Opal_DeviceHeader;
+
 // API
+OPAL_APIENTRY Opal_Api opalDefaultApi(void);
+
+OPAL_APIENTRY Opal_Result opalEnumerateApis(uint32_t *api_count, Opal_Api *apis);
+OPAL_APIENTRY Opal_Result opalGetApiTable(Opal_Api api, Opal_ApiTable *api_table);
+
 #if !defined(OPAL_NO_PROTOTYPES)
+OPAL_APIENTRY Opal_Result opalGetInstanceTable(Opal_Api api, Opal_InstanceTable *instance_table);
+OPAL_APIENTRY Opal_Result opalGetDeviceTable(Opal_Api api, Opal_DeviceTable *device_table);
 OPAL_APIENTRY Opal_Result opalCreateInstance(Opal_Api api, const Opal_InstanceDesc *desc, Opal_Instance *instance);
-OPAL_APIENTRY Opal_Result opalGetInstanceTable(Opal_Instance instance, Opal_InstanceTable *instance_table);
-OPAL_APIENTRY Opal_Result opalGetDeviceTable(Opal_Device device, Opal_DeviceTable *device_table);
 
 OPAL_APIENTRY Opal_Result opalEnumerateDevices(Opal_Instance instance, uint32_t *device_count, Opal_DeviceInfo *infos);
 

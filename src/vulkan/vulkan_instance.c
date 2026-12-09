@@ -313,6 +313,14 @@ static Opal_InstanceTable instance_vtbl =
 
 /*
  */
+Opal_Result vulkan_opalGetInstanceTable(Opal_InstanceTable *instance_table)
+{
+	assert(instance_table);
+
+	memcpy(instance_table, &instance_vtbl, sizeof(Opal_InstanceTable));
+	return OPAL_SUCCESS;
+}
+
 Opal_Result vulkan_opalCreateInstance(const Opal_InstanceDesc *desc, Opal_Instance *instance)
 {
 	static const char *VK_LAYER_KHRONOS_VALIDATION_NAME = "VK_LAYER_KHRONOS_validation";

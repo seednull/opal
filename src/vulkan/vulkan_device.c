@@ -5813,6 +5813,14 @@ static Opal_DeviceTable device_vtbl =
 
 /*
  */
+Opal_Result vulkan_opalGetDeviceTable(Opal_DeviceTable *device_table)
+{
+	assert(device_table);
+
+	memcpy(device_table, &device_vtbl, sizeof(Opal_DeviceTable));
+	return OPAL_SUCCESS;
+}
+
 Opal_Result vulkan_deviceInitialize(Vulkan_Device *device_ptr, Vulkan_Instance *instance_ptr, VkPhysicalDevice physical_device, VkDevice device)
 {
 	assert(device_ptr);

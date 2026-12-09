@@ -257,6 +257,14 @@ static Opal_InstanceTable instance_vtbl =
 
 /*
  */
+Opal_Result directx12_opalGetInstanceTable(Opal_InstanceTable *instance_table)
+{
+	assert(instance_table);
+
+	memcpy(instance_table, &instance_vtbl, sizeof(Opal_InstanceTable));
+	return OPAL_SUCCESS;
+}
+
 Opal_Result directx12_opalCreateInstance(const Opal_InstanceDesc *desc, Opal_Instance *instance)
 {
 	assert(desc);
